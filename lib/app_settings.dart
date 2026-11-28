@@ -22,6 +22,18 @@ class AppSettings extends ChangeNotifier {
     _save();
   }
 
+  /// How solid a new text starts (0.1–1); 0.8 unless changed.
+  double get textOpacity => _textOpacity;
+  double _textOpacity = 0.8;
+  set textOpacity(double value) {
+    final v = value.clamp(0.1, 1.0).toDouble();
+    if (v == _textOpacity) return;
+    _textOpacity = v;
+    notifyListeners();
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 600), _save);
+  }
+
   /// Each project's timeline zoom (pixels per second), by project id, so
   /// a project opens zoomed as it was left.
   final Map<String, double> _zooms = {};
@@ -50,6 +62,10 @@ class AppSettings extends ChangeNotifier {
       if (await _file!.exists()) {
         final json = jsonDecode(await _file!.readAsString()) as Map;
         _neutralColors = json['neutralColors'] as bool? ?? false;
+        _textOpacity = ((json['textOpacity'] as num?)?.toDouble() ?? 0.8).clamp(
+          0.1,
+          1.0,
+        );
         final zooms = json['timelineZoom'];
         if (zooms is Map) {
           for (final e in zooms.entries) {
@@ -70,7 +86,11 @@ class AppSettings extends ChangeNotifier {
     if (f == null) return;
     try {
       await f.writeAsString(
-        jsonEncode({'neutralColors': _neutralColors, 'timelineZoom': _zooms}),
+        jsonEncode({
+          'neutralColors': _neutralColors,
+          'textOpacity': _textOpacity,
+          'timelineZoom': _zooms,
+        }),
       );
     } catch (_) {}
   }

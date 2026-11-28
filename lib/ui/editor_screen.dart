@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../app_services.dart';
+import '../app_settings.dart';
 import '../engine/media_engine.dart';
 import '../model/project.dart';
 import '../model/timecode.dart';
@@ -253,7 +254,7 @@ class _EditorScreenState extends State<_Editor>
     final length = room >= 1000000 ? room.clamp(1000000, 3000000) : 3000000;
     // Starts as the date the clip under the playhead was recorded, as
     // large as fits across the picture.
-    var spec = const TextSpec();
+    var spec = TextSpec(opacity: AppSettings.instance.textOpacity);
     final clip = c.project.mainClipAt(start)?.clip;
     var date = clip?.media?.createdAt;
     if (date == null && clip?.sourcePath != null && _engine.supportsMedia) {
