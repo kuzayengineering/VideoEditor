@@ -1,6 +1,6 @@
 # Video Editor
 
-A user-friendly, YouCut-style video editor for **Android and Windows** that
+A user-friendly mobile-style video editor for **Android and Windows** that
 keeps **4K · 60 fps · HDR (HLG / HDR10)** video intact, with real audio
 editing (multiple tracks, fades, EQ, reverb, delay, pitch, noise reduction,
 voice-over).

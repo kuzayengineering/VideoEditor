@@ -514,7 +514,7 @@ class AndroidPreviewPlayer implements PreviewPlayer {
     'canvasHeight': canvasHeight,
   });
 
-  /// Mixes transitions live (two players, like YouCut) when every clip
+  /// Mixes transitions live (two players side by side) when every clip
   /// around them plays as is or with only a filter; otherwise transitions
   /// play from little pre-made videos (see renderPreviewClip).
   @override

@@ -122,7 +122,7 @@ class BackgroundFill {
 
 /// What a track holds.
 enum TrackKind {
-  /// The main video track. Clips sit end-to-end with no gaps, like YouCut.
+  /// The main video track. Clips sit end-to-end with no gaps.
   main,
 
   /// An audio track. Clips can be placed anywhere, with gaps between them.

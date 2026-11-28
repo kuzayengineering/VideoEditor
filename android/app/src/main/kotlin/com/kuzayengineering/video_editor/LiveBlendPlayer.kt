@@ -30,7 +30,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * The preview with transitions mixed live, as YouCut does it: two players
+ * The preview with transitions mixed live: two players
  * play the timeline side by side, layer A holding each clip with its end
  * and layer B each clip with its start (the same layers the export mixes),
  * and our own drawing code shows A, or during a transition both mixed by

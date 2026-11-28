@@ -14,7 +14,7 @@ import 'thumbnail_cache.dart';
 import 'timeline_scale.dart';
 import 'transition_sheet.dart';
 
-/// The YouCut-style timeline: the playhead stays fixed in the middle and the
+/// The timeline: the playhead stays fixed in the middle and the
 /// clips slide underneath it.
 ///
 /// - Drag sideways to move through the video.
@@ -891,7 +891,7 @@ class _TimelinePainter extends CustomPainter {
       math.max(a, b) + 1,
     );
     if (loudest <= 0) return;
-    // One filled shape, mirrored about the middle (like Reaper's).
+    // One filled shape, mirrored about the middle.
     final mid = rect.center.dy;
     final half = rect.height / 2 - 2;
     final left = math.max(rect.left, 0.0);

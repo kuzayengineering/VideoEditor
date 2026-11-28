@@ -1,6 +1,6 @@
 # Video Editor — Project Plan
 
-A YouCut-style video editor for **Android and Windows** that keeps **4K, 60 fps,
+A mobile-style video editor for **Android and Windows** that keeps **4K, 60 fps,
 HDR (HLG and HDR10)** video intact from import to export, and adds real
 **audio editing**.
 
@@ -80,7 +80,7 @@ and try. The order puts the hardest, riskiest part (HDR in → HDR out, reliable
 export) first, so we know the foundation is solid before adding features.
 
 ### Stage 0 — Foundation *(this first delivery)*
-- App skeleton for Android and Windows with the YouCut-style layout: home
+- App skeleton for Android and Windows with a simple mobile-editor layout: home
   screen, preview area, timeline with the playhead in the center, scrollable
   tool bar along the bottom, and an export settings sheet.
 - The editing "brain" behind the timeline: split, trim, copy, delete,

@@ -16,7 +16,7 @@ class EditorTool {
   bool get available => onTap != null;
 }
 
-/// Horizontally scrolling row of tool buttons, like YouCut's.
+/// Horizontally scrolling row of tool buttons.
 class ToolBar extends StatelessWidget {
   const ToolBar({super.key, required this.tools, this.memoryKey});
 
