@@ -891,20 +891,43 @@ class _TimelinePainter extends CustomPainter {
       math.max(a, b) + 1,
     );
     if (loudest <= 0) return;
-    final bar = Paint()..color = Colors.white.withValues(alpha: alpha);
+    // One filled shape, mirrored about the middle (like Reaper's).
     final mid = rect.center.dy;
     final half = rect.height / 2 - 2;
     final left = math.max(rect.left, 0.0);
     final right = math.min(rect.right, size.width);
-    for (var x = left; x < right; x += 3) {
+    final tops = <Offset>[];
+    for (var x = left; x <= right; x += 2) {
       final offsetUs = _tAt(x, size) - p.startUs;
       final idx = p.clip.sourceTimeAt(offsetUs) ~/ 10000;
-      if (idx < 0 || idx >= peaks.length) continue;
-      final gain = p.clip.gainAt(offsetUs).clamp(0.0, 1.5);
-      final level = math.pow(peaks[idx] / loudest, 0.6).toDouble();
-      final h = math.max(1.0, level * half * gain.clamp(0.0, 1.0));
-      canvas.drawRect(Rect.fromLTRB(x, mid - h, x + 2, mid + h), bar);
+      var h = 0.5;
+      if (idx >= 0 && idx < peaks.length) {
+        final gain = p.clip.gainAt(offsetUs).clamp(0.0, 1.0);
+        final level = math.pow(peaks[idx] / loudest, 0.6).toDouble();
+        h = math.max(0.5, level * half * gain);
+      }
+      tops.add(Offset(x, mid - h));
     }
+    if (tops.length < 2) return;
+    final shape = Path()..moveTo(tops.first.dx, mid);
+    for (final t in tops) {
+      shape.lineTo(t.dx, t.dy);
+    }
+    for (final t in tops.reversed) {
+      shape.lineTo(t.dx, 2 * mid - t.dy);
+    }
+    shape.close();
+    canvas.drawPath(
+      shape,
+      Paint()..color = Colors.white.withValues(alpha: alpha),
+    );
+    canvas.drawLine(
+      Offset(left, mid),
+      Offset(right, mid),
+      Paint()
+        ..color = Colors.white.withValues(alpha: alpha * 0.6)
+        ..strokeWidth = 1,
+    );
   }
 
   /// Fills a video clip with picture tiles taken from the right moments.
