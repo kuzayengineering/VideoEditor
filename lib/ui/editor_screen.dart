@@ -208,7 +208,7 @@ class _EditorScreenState extends State<_Editor>
     _toast(
       clips.length == 1 ? 'Added 1 video' : 'Added ${clips.length} videos',
     );
-    // Videos with full frames far apart: offer an editing copy.
+    // Streaming-format videos added: repackaged once.
     unawaited(_fixStreamingFiles());
   }
 
@@ -552,103 +552,112 @@ class _EditorScreenState extends State<_Editor>
     };
     for (final source in sources) {
       if (!_checkedSources.add(source) || source.startsWith('/')) continue;
-      final fragmented = await engine.isFragmented(source);
-      var reencode = false;
-      if (!fragmented) {
-        // Full frames far apart: jumping to a frame is slow or stuck.
-        final gap = await engine.keyFrameGapUs(source);
-        if (gap < 4 * usPerSecond || !mounted) continue;
-        final name = _nameOf(source);
-        final go = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Make an editing copy?'),
-            content: Text(
-              '"$name" has full frames up to '
-              '${(gap / usPerSecond).toStringAsFixed(0)} seconds apart, so the '
-              'preview can\'t jump to a frame or step through it properly. '
-              'The app can make an editing copy once, with a full frame every '
-              'second, at a very high quality (the difference is hard to '
-              'see). A long video can take several minutes.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Not now'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Make copy'),
-              ),
-            ],
+      if (!await engine.isFragmented(source) || !mounted) continue;
+      await _prepareCopy(source, reencode: false);
+    }
+  }
+
+  /// Re-process: an editing copy of the selected clip's video with a full
+  /// frame every second, for videos the preview can't jump around in.
+  Future<void> _reprocessSelected() async {
+    final clip = c.selected?.clip;
+    final source = clip?.sourcePath;
+    if (clip == null || source == null || _engine is! AndroidMediaEngine) {
+      return;
+    }
+    c.pause();
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Re-process for editing?'),
+        content: Text(
+          'Makes an editing copy of "${clip.name}" with a full frame every '
+          'second, so the preview can jump to and step through any frame. '
+          'It is re-compressed once at a very high quality (the difference is '
+          'hard to see). Every clip from this video uses the copy. A long '
+          'video can take several minutes.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
           ),
-        );
-        if (go != true) continue;
-        reencode = true;
-      }
-      if (!mounted) return;
-      final name = _nameOf(source);
-      final progress = ValueNotifier<double>(0);
-      final navigator = Navigator.of(context, rootNavigator: true);
-      showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            title: const Text('Preparing a video for editing'),
-            content: ValueListenableBuilder<double>(
-              valueListenable: progress,
-              builder: (context, f, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    reencode
-                        ? 'Making "$name" easy to jump around in (one time)…'
-                        : '"$name" is saved in a streaming format, which '
-                              'can\'t be jumped around in. The app makes an '
-                              'editing copy once (the same picture and sound, '
-                              'no quality lost).',
-                  ),
-                  const SizedBox(height: 16),
-                  LinearProgressIndicator(value: f > 0 ? f : null),
-                  if (f > 0) Text('${(f * 100).floor()} %'),
-                ],
-              ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Re-process'),
+          ),
+        ],
+      ),
+    );
+    if (go == true && mounted) await _prepareCopy(source, reencode: true);
+  }
+
+  /// Makes the editing copy of [source] (with progress) and switches every
+  /// clip from it to the copy.
+  Future<void> _prepareCopy(String source, {required bool reencode}) async {
+    final engine = _engine;
+    if (engine is! AndroidMediaEngine || !mounted) return;
+    final name = _nameOf(source);
+    final progress = ValueNotifier<double>(0);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Preparing a video for editing'),
+          content: ValueListenableBuilder<double>(
+            valueListenable: progress,
+            builder: (context, f, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  reencode
+                      ? 'Re-processing "$name" (one time)…'
+                      : '"$name" is saved in a streaming format, which '
+                            'can\'t be jumped around in. The app makes an '
+                            'editing copy once (the same picture and sound, '
+                            'no quality lost).',
+                ),
+                const SizedBox(height: 16),
+                LinearProgressIndicator(value: f > 0 ? f : null),
+                if (f > 0) Text('${(f * 100).floor()} %'),
+              ],
             ),
           ),
         ),
+      ),
+    );
+    String? copy;
+    try {
+      copy = await engine.makeSeekable(
+        source,
+        reencode: reencode,
+        onProgress: (f) => progress.value = f,
       );
-      String? copy;
-      try {
-        copy = await engine.makeSeekable(
-          source,
-          reencode: reencode,
-          onProgress: (f) => progress.value = f,
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('"$name" could not be prepared: $e')),
         );
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('"$name" could not be prepared: $e')),
-          );
-        }
-      } finally {
-        navigator.pop();
-        progress.dispose();
       }
-      if (copy == null || !mounted) continue;
-      var project = c.project;
-      for (final p in project.allPlacements.toList()) {
-        if (p.clip.sourcePath == source) {
-          project = project.updateClip(
-            p.clip.id,
-            (x) => x.copyWith(sourcePath: copy),
-          );
-        }
-      }
-      c.apply(project);
+    } finally {
+      navigator.pop();
+      progress.dispose();
     }
+    if (copy == null || !mounted) return;
+    var project = c.project;
+    for (final p in project.allPlacements.toList()) {
+      if (p.clip.sourcePath == source) {
+        project = project.updateClip(
+          p.clip.id,
+          (x) => x.copyWith(sourcePath: copy),
+        );
+      }
+    }
+    c.apply(project);
   }
 
   String _nameOf(String source) => c.project.allPlacements
@@ -1216,6 +1225,13 @@ class _EditorScreenState extends State<_Editor>
         stage: 2,
         onTap: sel.clip.isMedia ? _makeLoop : null,
       ),
+      if (Platform.isAndroid && sel.clip.kind == ClipKind.video)
+        EditorTool(
+          'Re-process',
+          Icons.build_circle_outlined,
+          stage: 0,
+          onTap: _reprocessSelected,
+        ),
       if (Platform.isAndroid && sel.clip.isMedia)
         EditorTool('Info', Icons.info_outline, stage: 0, onTap: _showVideoInfo),
       EditorTool(
