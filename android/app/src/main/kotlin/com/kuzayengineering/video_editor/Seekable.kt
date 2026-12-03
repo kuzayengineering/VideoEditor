@@ -325,7 +325,7 @@ object Seekable {
                 if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
                 if (f.containsKey(MediaFormat.KEY_BIT_RATE)) bitrate = f.getInteger(MediaFormat.KEY_BIT_RATE)
                 if (f.containsKey(MediaFormat.KEY_WIDTH)) pixels = f.getInteger(MediaFormat.KEY_WIDTH) * f.getInteger(MediaFormat.KEY_HEIGHT)
-                if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) fps = f.getNumber(MediaFormat.KEY_FRAME_RATE).toFloat()
+                if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) fps = f.getNumber(MediaFormat.KEY_FRAME_RATE)?.toFloat() ?: 30f
                 if (f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                     val t = f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
                     hdr = t == MediaFormat.COLOR_TRANSFER_HLG || t == MediaFormat.COLOR_TRANSFER_ST2084
