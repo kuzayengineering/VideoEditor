@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../app_services.dart';
 import '../app_settings.dart';
+import '../engine/android/android_engine.dart';
 import '../engine/media_engine.dart';
 import '../model/project.dart';
 import '../model/timecode.dart';
@@ -138,6 +139,7 @@ class _EditorScreenState extends State<_Editor>
       if (!mounted) return;
       _resumeReverses(c.project);
       _renderTransitions(c.project);
+      _fixStreamingFiles();
     });
     if (_engine.supportsMedia) {
       final preview = _engine.createPreview();
@@ -528,6 +530,86 @@ class _EditorScreenState extends State<_Editor>
           if (mounted) c.setTransitionPreparing(key, false);
         }
       });
+    }
+  }
+
+  /// Files already checked for the streaming format (this run).
+  static final Set<String> _checkedSources = {};
+
+  /// Videos in a streaming format (downloads) can't be jumped around in:
+  /// each gets a one-time editing copy (same picture and sound), and the
+  /// project's clips switch to it. Projects made before this was checked at
+  /// import are fixed when they open.
+  Future<void> _fixStreamingFiles() async {
+    final engine = _engine;
+    if (engine is! AndroidMediaEngine) return;
+    final sources = {
+      for (final p in c.project.allPlacements)
+        if (p.clip.kind == ClipKind.video && p.clip.sourcePath != null)
+          p.clip.sourcePath!,
+    };
+    for (final source in sources) {
+      if (!_checkedSources.add(source) || source.startsWith('/')) continue;
+      if (!await engine.isFragmented(source) || !mounted) continue;
+      final name = c.project.allPlacements
+          .firstWhere((p) => p.clip.sourcePath == source)
+          .clip
+          .name;
+      final progress = ValueNotifier<double>(0);
+      final navigator = Navigator.of(context, rootNavigator: true);
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: const Text('Preparing a video for editing'),
+            content: ValueListenableBuilder<double>(
+              valueListenable: progress,
+              builder: (context, f, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '"$name" is saved in a streaming format, which can\'t be '
+                    'jumped around in. The app makes an editing copy once '
+                    '(the same picture and sound, no quality lost).',
+                  ),
+                  const SizedBox(height: 16),
+                  LinearProgressIndicator(value: f > 0 ? f : null),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      String? copy;
+      try {
+        copy = await engine.makeSeekable(
+          source,
+          onProgress: (f) => progress.value = f,
+        );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('"$name" could not be prepared: $e')),
+          );
+        }
+      } finally {
+        navigator.pop();
+        progress.dispose();
+      }
+      if (copy == null || !mounted) continue;
+      var project = c.project;
+      for (final p in project.allPlacements.toList()) {
+        if (p.clip.sourcePath == source) {
+          project = project.updateClip(
+            p.clip.id,
+            (x) => x.copyWith(sourcePath: copy),
+          );
+        }
+      }
+      c.apply(project);
     }
   }
 

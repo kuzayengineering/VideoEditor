@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../engine/android/android_engine.dart';
 import '../engine/media_engine.dart';
 import '../model/project.dart';
 
@@ -21,6 +22,7 @@ Future<List<Clip>> pickAndReadVideos(
   if (picked.isEmpty || !context.mounted) return const [];
 
   final progress = ValueNotifier<int>(0);
+  final status = ValueNotifier<String?>(null);
   final navigator = Navigator.of(context, rootNavigator: true);
   showDialog<void>(
     context: context,
@@ -28,9 +30,9 @@ Future<List<Clip>> pickAndReadVideos(
     builder: (context) => PopScope(
       canPop: false,
       child: AlertDialog(
-        content: ValueListenableBuilder<int>(
-          valueListenable: progress,
-          builder: (context, done, _) => Row(
+        content: ListenableBuilder(
+          listenable: Listenable.merge([progress, status]),
+          builder: (context, _) => Row(
             children: [
               const SizedBox(
                 width: 28,
@@ -39,7 +41,11 @@ Future<List<Clip>> pickAndReadVideos(
               ),
               const SizedBox(width: 20),
               Expanded(
-                child: Text('Reading videos… ${done + 1} of ${picked.length}'),
+                child: Text(
+                  status.value ??
+                      'Reading videos… ${progress.value + 1} of '
+                          '${picked.length}',
+                ),
               ),
             ],
           ),
@@ -61,12 +67,26 @@ Future<List<Clip>> pickAndReadVideos(
       }
       // The photo picker hides real names ("PXL_…"); look it up.
       final real = await engine.realFileName(p.source);
+      final name = niceFileName(real ?? p.displayName);
+      // A streaming-format download gets an editing copy, so the preview
+      // can jump to any frame.
+      var source = p.source;
+      if (engine is AndroidMediaEngine && await engine.isFragmented(source)) {
+        status.value = 'Preparing "$name" for editing (one time)…';
+        source = await engine.makeSeekable(
+          source,
+          onProgress: (f) => status.value =
+              'Preparing "$name" for editing (one time)… '
+              '${(f * 100).floor()} %',
+        );
+        status.value = null;
+      }
       clips.add(
         Clip(
           id: 0,
           kind: ClipKind.video,
-          name: niceFileName(real ?? p.displayName),
-          sourcePath: p.source,
+          name: name,
+          sourcePath: source,
           media: info,
           sourceDurationUs: info.durationUs,
           sourceInUs: 0,
@@ -80,6 +100,7 @@ Future<List<Clip>> pickAndReadVideos(
   }
   navigator.pop();
   progress.dispose();
+  status.dispose();
 
   if (failures.isNotEmpty && context.mounted) {
     _showError(

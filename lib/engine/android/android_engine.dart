@@ -180,6 +180,49 @@ class AndroidMediaEngine implements MediaEngine {
     }
   }
 
+  /// True when [source] is a streaming-format (fragmented) MP4, which
+  /// can't be jumped around in well (see Seekable.kt).
+  Future<bool> isFragmented(String source) async {
+    try {
+      return await _channel.invokeMethod<bool>('isFragmented', {
+            'source': source,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Makes (once) the editing copy of a streaming-format [source]: the
+  /// same picture and sound, repackaged with an index. Returns its path.
+  Future<String> makeSeekable(
+    String source, {
+    void Function(double fraction)? onProgress,
+  }) async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory('${base.path}/editable');
+    await dir.create(recursive: true);
+    final out = File(
+      '${dir.path}/${source.hashCode.toUnsigned(32).toRadixString(16)}.mp4',
+    );
+    if (await out.exists()) return out.path;
+    final timer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
+      final p = await _channel.invokeMethod<double>('seekableProgress');
+      if (p != null) onProgress?.call(p);
+    });
+    try {
+      await _channel.invokeMethod<String>('makeSeekable', {
+        'source': source,
+        'output': out.path,
+      });
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'The editing copy could not be made.');
+    } finally {
+      timer.cancel();
+    }
+    return out.path;
+  }
+
   @override
   Future<String?> realFileName(String source) async {
     try {

@@ -103,6 +103,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "reverseProgress" -> result.success(Reverser.progress)
+            "isFragmented" -> {
+                val source = call.argument<String>("source")!!
+                background(result) { Seekable.isFragmented(applicationContext, source) }
+            }
+            "makeSeekable" -> {
+                val source = call.argument<String>("source")!!
+                val output = call.argument<String>("output")!!
+                background(result) {
+                    Seekable.copy(applicationContext, source, output)
+                    output
+                }
+            }
+            "seekableProgress" -> result.success(Seekable.progress)
             "lastCrash" -> background(result) { CrashReport.unseen(applicationContext) }
             "speechAudio" -> {
                 val source = call.argument<String>("source")!!
