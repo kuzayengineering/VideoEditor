@@ -116,6 +116,22 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "seekableProgress" -> result.success(Seekable.progress)
+            "keyFrameGap" -> {
+                val source = call.argument<String>("source")!!
+                background(result) { Seekable.keyFrameGapUs(applicationContext, source) }
+            }
+            "videoReport" -> {
+                val source = call.argument<String>("source")!!
+                background(result) { Seekable.report(applicationContext, source) }
+            }
+            "reencodeForEditing" -> {
+                val source = call.argument<String>("source")!!
+                val output = call.argument<String>("output")!!
+                background(result) {
+                    Seekable.reencode(applicationContext, source, output)
+                    output
+                }
+            }
             "lastCrash" -> background(result) { CrashReport.unseen(applicationContext) }
             "speechAudio" -> {
                 val source = call.argument<String>("source")!!

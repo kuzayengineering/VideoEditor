@@ -208,6 +208,8 @@ class _EditorScreenState extends State<_Editor>
     _toast(
       clips.length == 1 ? 'Added 1 video' : 'Added ${clips.length} videos',
     );
+    // Videos with full frames far apart: offer an editing copy.
+    unawaited(_fixStreamingFiles());
   }
 
   /// Adds videos as picture in picture, starting at the playhead (one after
@@ -550,11 +552,42 @@ class _EditorScreenState extends State<_Editor>
     };
     for (final source in sources) {
       if (!_checkedSources.add(source) || source.startsWith('/')) continue;
-      if (!await engine.isFragmented(source) || !mounted) continue;
-      final name = c.project.allPlacements
-          .firstWhere((p) => p.clip.sourcePath == source)
-          .clip
-          .name;
+      final fragmented = await engine.isFragmented(source);
+      var reencode = false;
+      if (!fragmented) {
+        // Full frames far apart: jumping to a frame is slow or stuck.
+        final gap = await engine.keyFrameGapUs(source);
+        if (gap < 4 * usPerSecond || !mounted) continue;
+        final name = _nameOf(source);
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Make an editing copy?'),
+            content: Text(
+              '"$name" has full frames up to '
+              '${(gap / usPerSecond).toStringAsFixed(0)} seconds apart, so the '
+              'preview can\'t jump to a frame or step through it properly. '
+              'The app can make an editing copy once, with a full frame every '
+              'second, at a very high quality (the difference is hard to '
+              'see). A long video can take several minutes.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Not now'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Make copy'),
+              ),
+            ],
+          ),
+        );
+        if (go != true) continue;
+        reencode = true;
+      }
+      if (!mounted) return;
+      final name = _nameOf(source);
       final progress = ValueNotifier<double>(0);
       final navigator = Navigator.of(context, rootNavigator: true);
       showDialog<void>(
@@ -571,12 +604,16 @@ class _EditorScreenState extends State<_Editor>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '"$name" is saved in a streaming format, which can\'t be '
-                    'jumped around in. The app makes an editing copy once '
-                    '(the same picture and sound, no quality lost).',
+                    reencode
+                        ? 'Making "$name" easy to jump around in (one time)…'
+                        : '"$name" is saved in a streaming format, which '
+                              'can\'t be jumped around in. The app makes an '
+                              'editing copy once (the same picture and sound, '
+                              'no quality lost).',
                   ),
                   const SizedBox(height: 16),
                   LinearProgressIndicator(value: f > 0 ? f : null),
+                  if (f > 0) Text('${(f * 100).floor()} %'),
                 ],
               ),
             ),
@@ -587,6 +624,7 @@ class _EditorScreenState extends State<_Editor>
       try {
         copy = await engine.makeSeekable(
           source,
+          reencode: reencode,
           onProgress: (f) => progress.value = f,
         );
       } catch (e) {
@@ -611,6 +649,43 @@ class _EditorScreenState extends State<_Editor>
       }
       c.apply(project);
     }
+  }
+
+  String _nameOf(String source) => c.project.allPlacements
+      .firstWhere((p) => p.clip.sourcePath == source)
+      .clip
+      .name;
+
+  /// How the selected clip's file is built (to read, or copy and send).
+  Future<void> _showVideoInfo() async {
+    final engine = _engine;
+    final clip = c.selected?.clip;
+    if (engine is! AndroidMediaEngine || clip?.sourcePath == null) return;
+    final report = await engine.videoReport(clip!.sourcePath!);
+    if (!mounted) return;
+    final text = '${clip.name}\n$report';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Video info'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            text,
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+            child: const Text('Copy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Reversed clips whose copy is missing (e.g. after trimming) get one made
@@ -1141,6 +1216,8 @@ class _EditorScreenState extends State<_Editor>
         stage: 2,
         onTap: sel.clip.isMedia ? _makeLoop : null,
       ),
+      if (Platform.isAndroid && sel.clip.isMedia)
+        EditorTool('Info', Icons.info_outline, stage: 0, onTap: _showVideoInfo),
       EditorTool(
         'Opacity',
         Icons.opacity,

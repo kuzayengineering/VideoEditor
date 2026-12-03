@@ -12,6 +12,19 @@ import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 
 /**
  * Videos saved for streaming (downloads, some apps' exports) are "fragmented"
@@ -175,6 +188,219 @@ object Seekable {
             } catch (_: Exception) {
             }
             ex.release()
+        }
+        if (!part.renameTo(out)) throw IllegalStateException("Could not save the editing copy.")
+        progress = 1.0
+    }
+
+    /** The video's picture track: (extractor, track) or null. */
+    private fun videoTrack(context: Context, source: String): Pair<MediaExtractor, Int>? {
+        val ex = MediaExtractor()
+        ex.setDataSource(context, Uri.parse(source), null)
+        for (i in 0 until ex.trackCount) {
+            if (ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                ex.selectTrack(i)
+                return ex to i
+            }
+        }
+        ex.release()
+        return null
+    }
+
+    /**
+     * The longest time found between full frames ("key frames"), sampled at
+     * a dozen points through the file. Jumping to a frame means rebuilding
+     * everything since the last full frame, so far-apart ones make the
+     * preview slow, stuck or wrong.
+     */
+    fun keyFrameGapUs(context: Context, source: String): Long {
+        val (ex, track) = videoTrack(context, source) ?: return 0
+        try {
+            val f = ex.getTrackFormat(track)
+            val dur = if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L
+            if (dur <= 0) return 0
+            var gap = 0L
+            for (k in 1..12) {
+                val t = dur * k / 13
+                ex.seekTo(t, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                val s = ex.sampleTime
+                if (s >= 0) gap = maxOf(gap, t - s)
+            }
+            return gap
+        } finally {
+            ex.release()
+        }
+    }
+
+    /** How the file is built, in words (to read or copy). */
+    fun report(context: Context, source: String): String {
+        val out = StringBuilder()
+        try {
+            out.append("Layout: ")
+            val uri = Uri.parse(source)
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).channel.use { ch ->
+                    val size = ch.size()
+                    out.append("${size / 1_000_000} MB; boxes ")
+                    var pos = 0L
+                    val head = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
+                    val seen = mutableListOf<String>()
+                    var n = 0
+                    while (pos + 8 <= size && n++ < 5000) {
+                        head.clear(); head.limit(8); ch.position(pos)
+                        if (ch.read(head) < 8) break
+                        head.flip()
+                        var bs = head.int.toLong() and 0xffffffffL
+                        val type = ByteArray(4).also { head.get(it) }.toString(Charsets.ISO_8859_1)
+                        var hl = 8L
+                        if (bs == 1L) {
+                            head.clear(); head.limit(8)
+                            if (ch.read(head) < 8) break
+                            head.flip(); bs = head.long; hl = 16
+                        } else if (bs == 0L) bs = size - pos
+                        if (bs < hl) break
+                        if (seen.isEmpty() || !seen.last().startsWith(type)) seen += type else seen[seen.size - 1] = "$type…"
+                        pos += bs
+                    }
+                    out.append(seen.take(30).joinToString(" "))
+                }
+            }
+            out.append("\nFragmented (streaming): ${isFragmented(context, source)}\n")
+            val ex = MediaExtractor()
+            ex.setDataSource(context, uri, null)
+            for (i in 0 until ex.trackCount) {
+                val f = ex.getTrackFormat(i)
+                out.append("Track $i: ${f.getString(MediaFormat.KEY_MIME)}")
+                if (f.containsKey(MediaFormat.KEY_WIDTH)) out.append(" ${f.getInteger(MediaFormat.KEY_WIDTH)}x${f.getInteger(MediaFormat.KEY_HEIGHT)}")
+                if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) out.append(" ${f.getNumber(MediaFormat.KEY_FRAME_RATE)} fps")
+                if (f.containsKey(MediaFormat.KEY_BIT_RATE)) out.append(" ${f.getInteger(MediaFormat.KEY_BIT_RATE) / 1000} kb/s")
+                if (f.containsKey(MediaFormat.KEY_DURATION)) out.append(" ${f.getLong(MediaFormat.KEY_DURATION) / 1_000_000} s")
+                out.append('\n')
+            }
+            ex.release()
+            // The first 30 seconds of pictures: how often full frames come.
+            videoTrack(context, source)?.let { (vx, _) ->
+                try {
+                    val keys = mutableListOf<Long>()
+                    var frames = 0
+                    while (vx.sampleTrackIndex >= 0 && vx.sampleTime <= 30_000_000 && frames < 5000) {
+                        frames++
+                        if (vx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) keys += vx.sampleTime
+                        if (!vx.advance()) break
+                    }
+                    out.append("First 30 s: $frames frames, ${keys.size} full frames at ")
+                    out.append(keys.take(12).joinToString(", ") { String.format(java.util.Locale.US, "%.2f s", it / 1e6) })
+                    out.append('\n')
+                } finally {
+                    vx.release()
+                }
+            }
+            out.append("Longest gap between full frames (sampled): ")
+            out.append(String.format(java.util.Locale.US, "%.1f s", keyFrameGapUs(context, source) / 1e6))
+        } catch (e: Throwable) {
+            out.append("\n(Could not read further: ${e.javaClass.simpleName}: ${e.message})")
+        }
+        return out.toString()
+    }
+
+    /**
+     * An editing copy with a full frame every second, for videos whose full
+     * frames are far apart. Re-compressed at a generous data rate (the
+     * file's own, or more), so the quality loss is very small.
+     */
+    fun reencode(context: Context, source: String, output: String) {
+        progress = 0.0
+        val out = File(output)
+        val part = File("$output.part.mp4")
+        part.delete()
+        var bitrate = 0
+        var hdr = false
+        var pixels = 1280 * 720
+        var fps = 30f
+        val probe = MediaExtractor()
+        try {
+            probe.setDataSource(context, Uri.parse(source), null)
+            for (i in 0 until probe.trackCount) {
+                val f = probe.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("video/") != true) continue
+                if (f.containsKey(MediaFormat.KEY_BIT_RATE)) bitrate = f.getInteger(MediaFormat.KEY_BIT_RATE)
+                if (f.containsKey(MediaFormat.KEY_WIDTH)) pixels = f.getInteger(MediaFormat.KEY_WIDTH) * f.getInteger(MediaFormat.KEY_HEIGHT)
+                if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) fps = f.getNumber(MediaFormat.KEY_FRAME_RATE).toFloat()
+                if (f.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+                    val t = f.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+                    hdr = t == MediaFormat.COLOR_TRANSFER_HLG || t == MediaFormat.COLOR_TRANSFER_ST2084
+                }
+            }
+        } finally {
+            probe.release()
+        }
+        // Generous: 1.5 × the file's own rate, and at least a high-quality
+        // rate for its size (about 10 Mb/s for 720p at 30 fps).
+        val floor = (pixels * fps * 0.36f).toInt()
+        val rate = maxOf(floor, (bitrate * 1.5).toInt()).coerceAtMost(150_000_000)
+        val thread = android.os.HandlerThread("editing-copy").apply { start() }
+        val handler = android.os.Handler(thread.looper)
+        val done = CountDownLatch(1)
+        var failure: Throwable? = null
+        var transformer: Transformer? = null
+        handler.post {
+            try {
+                val encoders = DefaultEncoderFactory.Builder(context)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder()
+                            .setBitrate(rate)
+                            .setiFrameIntervalSeconds(1f)
+                            .build()
+                    )
+                    .setEnableFallback(true)
+                    .build()
+                val t = Transformer.Builder(context)
+                    .setLooper(thread.looper)
+                    .setVideoMimeType(if (hdr) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+                    .setEncoderFactory(encoders)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            done.countDown()
+                        }
+
+                        override fun onError(
+                            composition: Composition,
+                            exportResult: ExportResult,
+                            exportException: ExportException,
+                        ) {
+                            failure = exportException
+                            done.countDown()
+                        }
+                    })
+                    .build()
+                transformer = t
+                val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(source))).build()
+                val composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build())
+                    .setHdrMode(Composition.HDR_MODE_KEEP_HDR)
+                    .build()
+                t.start(composition, part.path)
+            } catch (e: Throwable) {
+                failure = e
+                done.countDown()
+            }
+        }
+        val holder = ProgressHolder()
+        while (!done.await(500, TimeUnit.MILLISECONDS)) {
+            val read = CountDownLatch(1)
+            handler.post {
+                transformer?.let {
+                    if (it.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        progress = (holder.progress / 100.0).coerceIn(0.0, 0.99)
+                    }
+                }
+                read.countDown()
+            }
+            read.await(1, TimeUnit.SECONDS)
+        }
+        thread.quitSafely()
+        failure?.let {
+            part.delete()
+            throw IllegalStateException("The editing copy could not be made: ${it.message}", it)
         }
         if (!part.renameTo(out)) throw IllegalStateException("Could not save the editing copy.")
         progress = 1.0

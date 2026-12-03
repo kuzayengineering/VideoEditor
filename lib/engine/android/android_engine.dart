@@ -193,17 +193,44 @@ class AndroidMediaEngine implements MediaEngine {
     }
   }
 
-  /// Makes (once) the editing copy of a streaming-format [source]: the
-  /// same picture and sound, repackaged with an index. Returns its path.
+  /// The longest time between full frames found in [source] (sampled).
+  Future<int> keyFrameGapUs(String source) async {
+    try {
+      return (await _channel.invokeMethod<num>('keyFrameGap', {
+            'source': source,
+          }))?.toInt() ??
+          0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// How [source] is built, in words.
+  Future<String> videoReport(String source) async {
+    try {
+      return await _channel.invokeMethod<String>('videoReport', {
+            'source': source,
+          }) ??
+          '';
+    } on PlatformException catch (e) {
+      return 'Could not read it: ${e.message}';
+    }
+  }
+
+  /// Makes (once) the editing copy of [source]: repackaged with an index
+  /// (a streaming-format file), or with [reencode] re-compressed with a
+  /// full frame every second (full frames far apart). Returns its path.
   Future<String> makeSeekable(
     String source, {
+    bool reencode = false,
     void Function(double fraction)? onProgress,
   }) async {
     final base = await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/editable');
     await dir.create(recursive: true);
     final out = File(
-      '${dir.path}/${source.hashCode.toUnsigned(32).toRadixString(16)}.mp4',
+      '${dir.path}/${source.hashCode.toUnsigned(32).toRadixString(16)}'
+      '${reencode ? 'k' : ''}.mp4',
     );
     if (await out.exists()) return out.path;
     final timer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
@@ -211,10 +238,10 @@ class AndroidMediaEngine implements MediaEngine {
       if (p != null) onProgress?.call(p);
     });
     try {
-      await _channel.invokeMethod<String>('makeSeekable', {
-        'source': source,
-        'output': out.path,
-      });
+      await _channel.invokeMethod<String>(
+        reencode ? 'reencodeForEditing' : 'makeSeekable',
+        {'source': source, 'output': out.path},
+      );
     } on PlatformException catch (e) {
       throw Exception(e.message ?? 'The editing copy could not be made.');
     } finally {
