@@ -46,6 +46,8 @@ class PreviewManager(private val context: Context) {
 
     /** Transitions mixed live (two players; see LiveBlendPlayer). */
     private var live: LiveBlendPlayer? = null
+    /** Live mixing failed on this phone: transitions play as plain cuts. */
+    private var liveFailed = false
 
     fun attach(view: SurfaceView) {
         surface = view
@@ -101,6 +103,13 @@ class PreviewManager(private val context: Context) {
         ) return
         val keep = positionUs()
         EffectStatus.clearError()
+        if (newBlends != null && liveFailed) {
+            // Plain cuts (the outgoing clip whole, then the incoming one).
+            segments = emptyList()
+            setTimeline(given, canvasWidth, canvasHeight, null)
+            blends = newBlends
+            return
+        }
         if (newBlends != null && liveOk(newSegments) && liveOk(newBlends.layerB)) {
             // Transitions mixed live: the one-player modes stand down.
             player?.let { old ->
@@ -114,7 +123,19 @@ class PreviewManager(private val context: Context) {
             segments = newSegments
             blends = newBlends
             canvas = newCanvas
-            val l = live ?: LiveBlendPlayer(context).also { created ->
+            val l = live ?: LiveBlendPlayer(context) {
+                // Can't mix on this phone: once, back to one player.
+                if (!liveFailed) {
+                    liveFailed = true
+                    val s = segments
+                    val c = canvas
+                    val b = blends
+                    live?.release()
+                    live = null
+                    segments = emptyList()
+                    setTimeline(s, c.first, c.second, b)
+                }
+            }.also { created ->
                 live = created
                 surface?.let { created.attach(it) }
             }

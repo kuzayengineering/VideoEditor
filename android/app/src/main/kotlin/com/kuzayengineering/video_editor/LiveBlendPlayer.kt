@@ -41,7 +41,11 @@ import java.util.concurrent.TimeUnit
  * Only used when every piece plays as is or with just a filter (Flutter
  * checks; see liveBlendable): other effects use the slower ways.
  */
-class LiveBlendPlayer(private val context: Context) {
+class LiveBlendPlayer(
+    private val context: Context,
+    /** Called (on the main thread) if live mixing can't work on this phone. */
+    private val onFailed: () -> Unit = {},
+) {
     private val main = Handler(Looper.getMainLooper())
 
     val a: ExoPlayer = ExoPlayer.Builder(
@@ -89,6 +93,10 @@ class LiveBlendPlayer(private val context: Context) {
     private var display: EGLDisplay? = null
     private var eglContext: EGLContext? = null
     private var placeholder: EGLSurface? = null
+    /** The one drawing format used for everything (some phones refuse to
+     * draw into a screen made in a different format from the context). */
+    private var eglConfig: android.opengl.EGLConfig? = null
+    private var hlgScreen = false
     private var texA = 0
     private var texB = 0
     private var stA: SurfaceTexture? = null
@@ -126,6 +134,7 @@ class LiveBlendPlayer(private val context: Context) {
             } catch (e: Throwable) {
                 Log.e(TAG, "live preview: GL set-up failed", e)
                 broken = true
+                main.post { onFailed() }
             }
             ready.countDown()
         }
@@ -331,8 +340,9 @@ class LiveBlendPlayer(private val context: Context) {
                 stB?.release()
                 if (texA != 0) GLES20.glDeleteTextures(2, intArrayOf(texA, texB), 0)
                 display?.let { d ->
-                    placeholder?.let { GlUtil.destroyEglSurface(d, it) }
-                    eglContext?.let { GlUtil.destroyEglContext(d, it) }
+                    EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                    placeholder?.let { EGL14.eglDestroySurface(d, it) }
+                    eglContext?.let { EGL14.eglDestroyContext(d, it) }
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "live preview: release", e)
@@ -364,15 +374,45 @@ class LiveBlendPlayer(private val context: Context) {
     // --- GL thread ----------------------------------------------------------
 
     private fun setUpGl(): Pair<Surface, Surface> {
-        val d = GlUtil.getDefaultEglDisplay()
+        val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val version = IntArray(2)
+        if (!EGL14.eglInitialize(d, version, 0, version, 1)) error("EGL could not start")
         display = d
-        val ctx = try {
-            GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, d, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_1010102)
-        } catch (e: GlUtil.GlException) {
-            GlUtil.createEglContext(EGL14.EGL_NO_CONTEXT, d, 3, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888)
+        // 10 bits a colour if the phone has it (HDR), else 8; the same
+        // format for the context, the placeholder and the screen.
+        fun choose(bits: Int, alpha: Int): android.opengl.EGLConfig? {
+            val attribs = intArrayOf(
+                EGL14.EGL_RED_SIZE, bits,
+                EGL14.EGL_GREEN_SIZE, bits,
+                EGL14.EGL_BLUE_SIZE, bits,
+                EGL14.EGL_ALPHA_SIZE, alpha,
+                EGL14.EGL_RENDERABLE_TYPE, 0x40, // EGL_OPENGL_ES3_BIT_KHR
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_NONE,
+            )
+            val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
+            val count = IntArray(1)
+            return if (EGL14.eglChooseConfig(d, attribs, 0, configs, 0, 1, count, 0) && count[0] > 0) {
+                configs[0]
+            } else {
+                null
+            }
         }
+        val config = choose(10, 2) ?: choose(8, 8) ?: error("No drawing format")
+        eglConfig = config
+        val extensions = EGL14.eglQueryString(d, EGL14.EGL_EXTENSIONS) ?: ""
+        hlgScreen = extensions.contains("EGL_EXT_gl_colorspace_bt2020_hlg")
+        val ctx = EGL14.eglCreateContext(
+            d, config, EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
+        )
+        if (ctx == null || ctx == EGL14.EGL_NO_CONTEXT) error("EGL context failed")
         eglContext = ctx
-        placeholder = GlUtil.createFocusedPlaceholderEglSurface(ctx, d)
+        val ph = EGL14.eglCreatePbufferSurface(
+            d, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0,
+        )
+        placeholder = ph
+        if (!EGL14.eglMakeCurrent(d, ph, ph, ctx)) error("EGL make current failed")
         texA = GlUtil.createExternalTexture()
         texB = GlUtil.createExternalTexture()
         val sa = SurfaceTexture(texA).apply {
@@ -417,22 +457,24 @@ class LiveBlendPlayer(private val context: Context) {
         val s = windowSurface ?: return
         val d = display ?: return
         if (!s.isValid) return
+        val config = eglConfig ?: return
         outHlg = false
-        eglWindow = try {
-            if (hdrWanted) {
-                GlUtil.createEglSurface(d, s, C.COLOR_TRANSFER_HLG, false).also { outHlg = true }
-            } else {
-                GlUtil.createEglSurface(d, s, C.COLOR_TRANSFER_SDR, false)
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "live preview: HDR screen not available", e)
-            try {
-                GlUtil.createEglSurface(d, s, C.COLOR_TRANSFER_SDR, false)
-            } catch (e2: Throwable) {
-                Log.e(TAG, "live preview: no screen", e2)
-                null
+        var w: EGLSurface? = null
+        if (hdrWanted && hlgScreen) {
+            // EGL_GL_COLORSPACE_KHR = EGL_GL_COLORSPACE_BT2020_HLG_EXT
+            w = EGL14.eglCreateWindowSurface(
+                d, config, s, intArrayOf(0x309D, 0x3540, EGL14.EGL_NONE), 0,
+            )
+            if (w != null && w != EGL14.EGL_NO_SURFACE) outHlg = true else w = null
+        }
+        if (w == null) {
+            w = EGL14.eglCreateWindowSurface(d, config, s, intArrayOf(EGL14.EGL_NONE), 0)
+            if (w == EGL14.EGL_NO_SURFACE) {
+                Log.e(TAG, "live preview: no screen (EGL error ${EGL14.eglGetError()})")
+                w = null
             }
         }
+        eglWindow = w
     }
 
     private fun remakeWindow() {
@@ -451,8 +493,8 @@ class LiveBlendPlayer(private val context: Context) {
             try {
                 val c = eglContext
                 val ph = placeholder
-                if (c != null && ph != null) GlUtil.focusEglSurface(d, c, ph, 1, 1)
-                GlUtil.destroyEglSurface(d, it)
+                if (c != null && ph != null) EGL14.eglMakeCurrent(d, ph, ph, c)
+                EGL14.eglDestroySurface(d, it)
             } catch (e: Throwable) {
                 Log.w(TAG, "live preview: drop screen", e)
             }
@@ -492,7 +534,10 @@ class LiveBlendPlayer(private val context: Context) {
         val fa = fboA ?: return
         val fb = fboB ?: return
         try {
-            GlUtil.focusEglSurface(d, c, surface, winW, winH)
+            if (!EGL14.eglMakeCurrent(d, surface, surface, c)) {
+                error("Error making the screen current, EGL error 0x${Integer.toHexString(EGL14.eglGetError())}")
+            }
+            GLES20.glViewport(0, 0, winW, winH)
             val s = snap
             val t = s.posUs + if (s.playing) (System.nanoTime() - s.atNs) / 1000 else 0L
             val inWindow = windows.any { t >= it.startUs && t < it.startUs + it.durationUs }
@@ -514,6 +559,7 @@ class LiveBlendPlayer(private val context: Context) {
             Log.e(TAG, "live preview: draw", e)
             EffectStatus.fail("The live preview", e)
             broken = true
+            main.post { onFailed() }
         }
     }
 
