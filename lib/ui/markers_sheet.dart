@@ -26,13 +26,6 @@ Future<void> showMarkersSheet(
   );
 }
 
-/// Adds a marker on the main video at the playhead (no clip selected).
-bool addMainMarkerAtPlayhead(EditorController c) {
-  final p = c.project.mainClipAt(c.playheadUs);
-  if (p == null || !p.clip.isMedia) return false;
-  return _addAt(c, p.clip.id, c.playheadUs);
-}
-
 bool _addAt(EditorController c, int clipId, int timeUs) {
   final p = c.project.placementOf(clipId);
   if (p == null || timeUs < p.startUs || timeUs >= p.endUs) return false;
@@ -165,7 +158,10 @@ class _MarkersPanelState extends State<_MarkersPanel> {
             p.track.kind == TrackKind.overlay ||
             p.track.kind == TrackKind.audio;
         final canAdd = c.playheadUs >= p.startUs && c.playheadUs < p.endUs;
-        final hasSound = clip.media?.hasAudio ?? clip.kind == ClipKind.audio;
+        // (Videos whose sound is unknown are tried too.)
+        final hasSound =
+            clip.kind == ClipKind.audio ||
+            clip.kind == ClipKind.video && (clip.media?.hasAudio ?? true);
         final frame = (c.project.frameUs * clip.speed).round();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,

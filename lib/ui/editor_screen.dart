@@ -1037,15 +1037,18 @@ class _EditorScreenState extends State<_Editor>
           onTap: () => showBackgroundSheet(context, c, _engine),
         ),
         EditorTool(
-          'Marker',
+          'Markers & beats',
           Icons.flag_outlined,
           stage: 0,
           onTap: () {
-            if (addMainMarkerAtPlayhead(c)) {
-              _toast('Marker added');
-            } else {
+            // The main clip under the playhead.
+            final p = c.project.mainClipAt(c.playheadUs);
+            if (p == null || !p.clip.isMedia) {
               _toast('Move the playhead onto a video first');
+              return;
             }
+            c.select(p.clip.id);
+            showMarkersSheet(context, c, _waves);
           },
         ),
       ];
@@ -1054,7 +1057,7 @@ class _EditorScreenState extends State<_Editor>
       split,
       if (sel.clip.isMedia)
         EditorTool(
-          'Markers',
+          'Markers & beats',
           Icons.flag_outlined,
           stage: 0,
           onTap: () => showMarkersSheet(context, c, _waves),
