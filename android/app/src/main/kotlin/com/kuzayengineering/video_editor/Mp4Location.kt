@@ -56,14 +56,14 @@ object Mp4Location {
             // Top-level boxes: type, position, size.
             val boxes = mutableListOf<Triple<String, Long, Long>>()
             var pos = 0L
-            val type = ByteArray(4)
+            val typeBytes = ByteArray(4)
             while (pos + 8 <= length) {
                 f.seek(pos)
                 var size = f.readInt().toLong() and 0xFFFFFFFFL
-                f.readFully(type)
+                f.readFully(typeBytes)
                 if (size == 1L) size = f.readLong() else if (size == 0L) size = length - pos
                 if (size < 8 || pos + size > length) break
-                boxes += Triple(String(type, Charsets.ISO_8859_1), pos, size)
+                boxes += Triple(String(typeBytes, Charsets.ISO_8859_1), pos, size)
                 pos += size
             }
             val i = boxes.indexOfFirst { it.first == "moov" }
