@@ -24,6 +24,13 @@ import java.util.concurrent.Executors
  */
 class MainActivity : FlutterActivity() {
     private val io = Executors.newFixedThreadPool(3)
+
+    /** Long jobs (reversing, editing copies), one at a time on their own
+     * thread, so pictures, sound outlines and the preview never wait
+     * behind them. Shared by every screen of the app (a job started before
+     * a project was closed and opened again keeps its place). */
+    private val longWork get() = LongWork.executor
+
     private val main = Handler(Looper.getMainLooper())
     private val preview by lazy { PreviewManager(applicationContext) }
     private val audioPlayers by lazy { ClipAudioPlayers(applicationContext) }
@@ -58,8 +65,12 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun background(result: MethodChannel.Result, work: () -> Any?) {
-        io.execute {
+    private fun background(
+        result: MethodChannel.Result,
+        on: java.util.concurrent.Executor = io,
+        work: () -> Any?,
+    ) {
+        on.execute {
             try {
                 val value = work()
                 main.post { result.success(value) }
@@ -97,14 +108,14 @@ class MainActivity : FlutterActivity() {
                 val inUs = call.argument<Number>("inUs")!!.toLong()
                 val outUs = call.argument<Number>("outUs")!!.toLong()
                 val output = call.argument<String>("output")!!
-                background(result) {
+                background(result, longWork) {
                     WorkService.keepAlive(applicationContext, "Reversing a clip", { Reverser.progress }) {
                         Reverser.reverse(applicationContext, source, inUs, outUs, output)
                     }
                     output
                 }
             }
-            "reverseProgress" -> result.success(Reverser.progress)
+            "reverseProgress" -> result.success(Reverser.progressOf(call.argument<String>("output")))
             "reverseNote" -> result.success(Reverser.note)
             "isFragmented" -> {
                 val source = call.argument<String>("source")!!
@@ -113,7 +124,7 @@ class MainActivity : FlutterActivity() {
             "makeSeekable" -> {
                 val source = call.argument<String>("source")!!
                 val output = call.argument<String>("output")!!
-                background(result) {
+                background(result, longWork) {
                     WorkService.keepAlive(applicationContext, "Preparing a video for editing", { Seekable.progress }) {
                         Seekable.copy(applicationContext, source, output)
                     }
@@ -132,7 +143,7 @@ class MainActivity : FlutterActivity() {
             "reencodeForEditing" -> {
                 val source = call.argument<String>("source")!!
                 val output = call.argument<String>("output")!!
-                background(result) {
+                background(result, longWork) {
                     WorkService.keepAlive(applicationContext, "Re-processing a video", { Seekable.progress }) {
                         Seekable.reencode(applicationContext, source, output)
                     }

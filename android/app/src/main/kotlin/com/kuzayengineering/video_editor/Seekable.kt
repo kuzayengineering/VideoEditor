@@ -109,6 +109,7 @@ object Seekable {
     /** Writes the editing copy of [source] to [output] (picture and sound
      * copied as they are). */
     fun copy(context: Context, source: String, output: String) {
+        if (File(output).exists()) return
         progress = 0.0
         val uri = Uri.parse(source)
         val out = File(output)
@@ -309,6 +310,7 @@ object Seekable {
      * file's own, or more), so the quality loss is very small.
      */
     fun reencode(context: Context, source: String, output: String) {
+        if (File(output).exists()) return
         progress = 0.0
         val out = File(output)
         val part = File("$output.part.mp4")

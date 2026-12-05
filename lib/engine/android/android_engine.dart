@@ -142,7 +142,9 @@ class AndroidMediaEngine implements MediaEngine {
       final timer = Timer.periodic(const Duration(milliseconds: 300), (
         _,
       ) async {
-        final p = await _channel.invokeMethod<double>('reverseProgress');
+        final p = await _channel.invokeMethod<double>('reverseProgress', {
+          'output': out.path,
+        });
         if (p != null) onProgress?.call(p);
       });
       try {

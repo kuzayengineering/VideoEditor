@@ -41,6 +41,17 @@ object Reverser {
     @Volatile var progress = 0.0
         private set
 
+    /** The copy being made now (progress belongs to it). */
+    @Volatile var current: String? = null
+        private set
+
+    /** [progress] for the copy at [output]: 0 while it waits its turn. */
+    fun progressOf(output: String?): Double = when {
+        output == null || output == current -> progress
+        File(output).exists() -> 1.0
+        else -> 0.0
+    }
+
     /** How the last reverse went, if it needed the slower way (and why). */
     @Volatile var note: String? = null
         private set
@@ -48,7 +59,14 @@ object Reverser {
     private const val TIMEOUT_US = 10_000L
 
     fun reverse(context: Context, source: String, inUs: Long, outUs: Long, output: String) {
+        // Already made (e.g. by a request from before the project was
+        // opened again, which waited its turn): nothing to do.
+        if (File(output).exists()) {
+            progress = 1.0
+            return
+        }
         progress = 0.0
+        current = output
         note = null
         val started = System.currentTimeMillis()
         val uri = Uri.parse(source)
