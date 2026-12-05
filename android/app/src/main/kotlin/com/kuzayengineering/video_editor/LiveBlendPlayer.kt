@@ -81,6 +81,8 @@ class LiveBlendPlayer(
     @Volatile private var snap = Snapshot(0, 0, false, 0, 0)
     @Volatile private var sizeA = floatArrayOf(16f, 9f)
     @Volatile private var sizeB = floatArrayOf(16f, 9f)
+    @Volatile private var fullA = false
+    @Volatile private var fullB = false
     @Volatile private var hdrA = false
     @Volatile private var hdrB = false
     /** HDR has been seen: the screen is drawn in HLG from then on. */
@@ -111,6 +113,15 @@ class LiveBlendPlayer(
     private var fboA: GlTextureInfo? = null
     private var fboB: GlTextureInfo? = null
     private var layerProgram: GlProgram? = null
+    private var yuvProgram: GlProgram? = null
+    private var yuvChecked: Boolean? = null
+
+    private fun yuvSupported(): Boolean =
+        yuvChecked ?: (try {
+            GlUtil.isYuvTargetExtensionSupported()
+        } catch (_: Throwable) {
+            false
+        }).also { yuvChecked = it }
     private var blender: TransitionBlender? = null
     private var blenderFor: List<Blend>? = null
     private var drawPosted = false
@@ -169,6 +180,8 @@ class LiveBlendPlayer(
         snap = Snapshot(posA, System.nanoTime(), a.isPlaying, ia, ib)
         hdrA = isHdr(a)
         hdrB = isHdr(b)
+        fullA = a.videoFormat?.colorInfo?.colorRange == C.COLOR_RANGE_FULL
+        fullB = b.videoFormat?.colorInfo?.colorRange == C.COLOR_RANGE_FULL
         if ((hdrA || hdrB) && !hdrWanted) {
             hdrWanted = true
             gl.post { remakeWindow() }
@@ -333,6 +346,7 @@ class LiveBlendPlayer(
             try {
                 dropWindow()
                 layerProgram?.delete()
+                yuvProgram?.delete()
                 blender?.release()
                 fboA?.release()
                 fboB?.release()
@@ -541,8 +555,8 @@ class LiveBlendPlayer(
             val s = snap
             val t = s.posUs + if (s.playing) (System.nanoTime() - s.atNs) / 1000 else 0L
             val inWindow = windows.any { t >= it.startUs && t < it.startUs + it.durationUs }
-            drawLayer(texA, matA, sizeA, hdrA, gradesA.getOrNull(s.indexA), fa)
-            if (inWindow) drawLayer(texB, matB, sizeB, hdrB, gradesB.getOrNull(s.indexB), fb)
+            drawLayer(texA, matA, sizeA, hdrA, fullA, gradesA.getOrNull(s.indexA), fa)
+            if (inWindow) drawLayer(texB, matB, sizeB, hdrB, fullB, gradesB.getOrNull(s.indexB), fb)
             val w = windows
             val blend = blender.takeIf { blenderFor === w } ?: run {
                 blender?.release()
@@ -570,16 +584,33 @@ class LiveBlendPlayer(
         mat: FloatArray,
         size: FloatArray,
         hdr: Boolean,
+        fullRange: Boolean,
         seg: Segment?,
         target: GlTextureInfo,
     ) {
-        val p = layerProgram ?: GlProgram(LAYER_VERTEX, LAYER_FRAGMENT).also {
-            it.setBufferAttribute(
-                "aFramePosition",
-                GlUtil.getNormalizedCoordinateBounds(),
-                GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
-            )
-            layerProgram = it
+        // HDR pictures: read as the raw YUV numbers and turned into colours
+        // with HDR's own (BT.2020) formula, as Media3 does. Left to the
+        // graphics driver they came out with the ordinary-video formula:
+        // dull and greenish.
+        val yuv = hdr && yuvSupported()
+        val p = if (yuv) {
+            yuvProgram ?: GlProgram(LAYER_VERTEX_ES3, LAYER_FRAGMENT_YUV).also {
+                it.setBufferAttribute(
+                    "aFramePosition",
+                    GlUtil.getNormalizedCoordinateBounds(),
+                    GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+                )
+                yuvProgram = it
+            }
+        } else {
+            layerProgram ?: GlProgram(LAYER_VERTEX, LAYER_FRAGMENT).also {
+                it.setBufferAttribute(
+                    "aFramePosition",
+                    GlUtil.getNormalizedCoordinateBounds(),
+                    GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+                )
+                layerProgram = it
+            }
         }
         GlUtil.focusFramebufferUsingCurrentContext(target.fboId, target.width, target.height)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -597,6 +628,13 @@ class LiveBlendPlayer(
             floatArrayOf((1f - w) / 2f, 0f, (1f + w) / 2f, 1f)
         }
         p.setFloatsUniform("uRect", rect)
+        if (yuv) {
+            p.setFloatsUniform("uYuvToRgb", if (fullRange) BT2020_FULL else BT2020_LIMITED)
+            p.setFloatsUniform(
+                "uYuvOffset",
+                if (fullRange) floatArrayOf(0f, 0.5f, 0.5f) else floatArrayOf(0.0625f, 0.5f, 0.5f),
+            )
+        }
         p.setIntUniform("uConvert", if (outHlg && !hdr) 1 else if (!outHlg && hdr) 2 else 0)
         p.setIntUniform("uTransfer", 0)
         val g = seg?.let { s -> s.clipId?.let { LiveGrades.get(it) } ?: s.grade?.map { it.toFloat() }?.toFloatArray() }
@@ -623,6 +661,23 @@ class LiveBlendPlayer(
         const val LAYER_VERTEX = """#version 100
 attribute vec4 aFramePosition;
 varying vec2 vUv;
+void main() {
+  gl_Position = aFramePosition;
+  vUv = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
+}
+"""
+
+        /** BT.2020 YUV to RGB (column by column), as Media3 uses. */
+        private val BT2020_LIMITED = floatArrayOf(
+            1.1689f, 1.1689f, 1.1689f, 0.0f, -0.1881f, 2.1502f, 1.6853f, -0.6530f, 0.0f,
+        )
+        private val BT2020_FULL = floatArrayOf(
+            1.0f, 1.0f, 1.0f, 0.0f, -0.1646f, 1.8814f, 1.4746f, -0.5714f, 0.0f,
+        )
+
+        const val LAYER_VERTEX_ES3 = """#version 300 es
+in vec4 aFramePosition;
+out vec2 vUv;
 void main() {
   gl_Position = aFramePosition;
   vUv = vec2(aFramePosition.x * 0.5 + 0.5, aFramePosition.y * 0.5 + 0.5);
@@ -685,5 +740,25 @@ void main() {""",
                 "gl_FragColor = vec4(toLight(c.r), toLight(c.g), toLight(c.b), lin.a);",
                 "gl_FragColor = vec4(matchColors(c), 1.0);",
             )
+
+        /** The same for HDR pictures, in GLSL ES 3: the raw YUV numbers
+         * (GL_EXT_YUV_target) turned into colours with [BT2020_LIMITED] or
+         * [BT2020_FULL]. */
+        val LAYER_FRAGMENT_YUV: String = LAYER_FRAGMENT
+            .replace(
+                "#version 100\n#extension GL_OES_EGL_image_external : require\n",
+                "#version 300 es\n#extension GL_EXT_YUV_target : require\n",
+            )
+            .replace(
+                "uniform samplerExternalOES uTex;",
+                "uniform __samplerExternal2DY2YEXT uTex;\nuniform mat3 uYuvToRgb;\nuniform vec3 uYuvOffset;",
+            )
+            .replace("varying vec2 vUv;", "in vec2 vUv;\nout vec4 fragColor;")
+            .replace(
+                "vec4 lin = texture2D(uTex, (uMat * vec4(q, 0.0, 1.0)).xy);",
+                "vec4 lin = vec4(clamp(uYuvToRgb * (texture(uTex, (uMat * vec4(q, 0.0, 1.0)).xy).rgb - uYuvOffset), 0.0, 1.0), 1.0);",
+            )
+            .replace("texture2D(", "texture(")
+            .replace("gl_FragColor", "fragColor")
     }
 }

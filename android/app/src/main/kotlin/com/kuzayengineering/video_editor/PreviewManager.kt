@@ -273,8 +273,17 @@ class PreviewManager(private val context: Context) {
             return
         }
         val p = player ?: return
-        if (!p.isPlaying) p.seekTo(p.currentPosition)
+        if (!p.isPlaying) {
+            // Redraw the paused frame with the new values. A jump to the
+            // very spot the player is on is ignored while paused (scrubbing
+            // mode), so it alternates by a millisecond: still the same frame.
+            val pos = p.currentPosition
+            nudge = !nudge
+            p.seekTo(if (nudge) pos + 1 else maxOf(0L, pos - 1))
+        }
     }
+
+    private var nudge = false
 
     /**
      * Scrubbing mode keeps the decoder running between jumps (no restart from
