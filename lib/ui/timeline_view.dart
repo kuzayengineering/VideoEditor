@@ -712,6 +712,26 @@ class _TimelinePainter extends CustomPainter {
         alpha: p.clip.kind == ClipKind.audio ? 0.55 : 0.4,
       );
     }
+    // Markers: a thin yellow line with a flag at the top.
+    if (p.clip.markers.isNotEmpty) {
+      final line = Paint()
+        ..color = const Color(0xFFFFD54F)
+        ..strokeWidth = 1.5;
+      final flag = Paint()..color = const Color(0xFFFFD54F);
+      for (final (_, off) in p.clip.visibleMarkers) {
+        final x = _x(p.startUs + off, size);
+        if (x < rect.left - 1 || x > rect.right + 1) continue;
+        canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), line);
+        canvas.drawPath(
+          Path()
+            ..moveTo(x, rect.top)
+            ..lineTo(x + 7, rect.top + 4)
+            ..lineTo(x, rect.top + 8)
+            ..close(),
+          flag,
+        );
+      }
+    }
     // Subtle stripes stand in for pictures and sound in the demo clips.
     if (!p.clip.isMedia && p.clip.kind != ClipKind.text) {
       final stripe = Paint()..color = Colors.white.withValues(alpha: 0.07);

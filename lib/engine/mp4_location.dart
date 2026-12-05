@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,7 +10,48 @@ import 'dart:typed_data';
 /// place when there is room (it is the last box, or followed by free
 /// space); otherwise the old one is marked free and the new one goes at
 /// the end of the file. Android's exporter does the same (Mp4Location.kt).
-Future<void> setMp4Location(File file, String iso6709) async {
+Future<void> setMp4Location(File file, String iso6709) =>
+    _setUserData(file, '©xyz', _xyz(iso6709));
+
+/// Writes chapters (start, title) as a Nero "chpl" entry in the movie's
+/// user data: VLC and many other players read it (FFmpeg writes the same).
+/// Android's exporter does the same (Mp4Location.setChapters).
+Future<void> setMp4Chapters(File file, List<(int, String)> chapters) async {
+  if (chapters.isEmpty) return;
+  await _setUserData(file, 'chpl', chplBox(chapters));
+}
+
+/// The "chpl" box for [chapters] (start in microseconds, title).
+Uint8List chplBox(List<(int, String)> chapters) {
+  final list = chapters.take(255).toList();
+  final body = BytesBuilder()
+    ..add(_u32(0x01000000)) // version 1
+    ..add(_u32(0))
+    ..addByte(list.length);
+  for (final (startUs, title) in list) {
+    var t = Uint8List.fromList(const Utf8Encoder().convert(title));
+    if (t.length > 255) t = t.sublist(0, 255);
+    final at = Uint8List(8)..buffer.asByteData().setUint64(0, startUs * 10);
+    body
+      ..add(at)
+      ..addByte(t.length)
+      ..add(t);
+  }
+  return _box('chpl', body.toBytes());
+}
+
+Uint8List _xyz(String iso6709) {
+  final text = Uint8List.fromList(iso6709.codeUnits);
+  final xyzBody = BytesBuilder()
+    ..add(_u16(text.length))
+    ..add(_u16(0x15c7)) // language: English, as phones write it
+    ..add(text);
+  return _box('©xyz', xyzBody.toBytes());
+}
+
+/// Puts [entry] (a whole box of [type]) into the movie's user data,
+/// replacing an earlier one of that type.
+Future<void> _setUserData(File file, String type, Uint8List entry) async {
   final raf = await file.open(mode: FileMode.append);
   try {
     final length = await raf.length();
@@ -39,7 +81,7 @@ Future<void> setMp4Location(File file, String iso6709) async {
     final moov = Uint8List.fromList(await raf.read(moovSize));
     // (A 64-bit size header on the movie box: leave the file alone.)
     if (ByteData.sublistView(moov).getUint32(0) == 1) return;
-    final updated = moovWithLocation(moov, iso6709);
+    final updated = moovWithEntry(moov, type, entry);
 
     final next = i + 1 < boxes.length ? boxes[i + 1] : null;
     if (next == null) {
@@ -71,14 +113,12 @@ Future<void> setMp4Location(File file, String iso6709) async {
 
 /// [moov] (a whole "moov" box) with a "©xyz" location in its "udta" box
 /// (replacing any earlier one; adding the "udta" box if there is none).
-Uint8List moovWithLocation(Uint8List moov, String iso6709) {
-  final text = Uint8List.fromList(iso6709.codeUnits);
-  final xyzBody = BytesBuilder()
-    ..add(_u16(text.length))
-    ..add(_u16(0x15c7)) // language: English, as phones write it
-    ..add(text);
-  final xyz = _box('©xyz', xyzBody.toBytes());
+Uint8List moovWithLocation(Uint8List moov, String iso6709) =>
+    moovWithEntry(moov, '©xyz', _xyz(iso6709));
 
+/// [moov] with [xyz] (a whole box of [type]) in its "udta" box, replacing
+/// any earlier one of that type.
+Uint8List moovWithEntry(Uint8List moov, String type, Uint8List xyz) {
   final children = _children(moov, 8, moov.length);
   final out = BytesBuilder();
   var hadUdta = false;
@@ -87,7 +127,7 @@ Uint8List moovWithLocation(Uint8List moov, String iso6709) {
       hadUdta = true;
       final inner = BytesBuilder();
       for (final (t, s, e) in _children(moov, start + 8, end)) {
-        if (t != '©xyz') inner.add(moov.sublist(s, e));
+        if (t != type) inner.add(moov.sublist(s, e));
       }
       inner.add(xyz);
       out.add(_box('udta', inner.toBytes()));

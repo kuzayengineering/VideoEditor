@@ -58,6 +58,8 @@ data class ExportRequest(
     val createdAtMs: Long?,
     /** Where the first clip was filmed (ISO 6709), written into the file. */
     val location: String? = null,
+    /** Chapters: start (µs) and title. */
+    val chapters: List<Pair<Long, String>> = emptyList(),
     /** False on the automatic second try after a stall: no frame dropping
      * at all (see CompositionFactory). */
     val frameCap: Boolean = true,
@@ -87,6 +89,10 @@ data class ExportRequest(
             expectedDurationUs = (m["expectedDurationUs"] as Number).toLong(),
             createdAtMs = (m["createdAtMs"] as Number?)?.toLong(),
             location = m["location"] as String?,
+            chapters = (m["chapters"] as List<*>?)?.mapNotNull { c ->
+                val e = c as? Map<*, *> ?: return@mapNotNull null
+                ((e["startUs"] as Number).toLong()) to (e["title"] as String? ?: "")
+            } ?: emptyList(),
         )
     }
 }
@@ -367,6 +373,12 @@ object ExportManager {
                     // not a failed export.
                     try {
                         Mp4Location.set(temp, it)
+                    } catch (_: Exception) {
+                    }
+                }
+                if (req.chapters.isNotEmpty()) {
+                    try {
+                        Mp4Location.setChapters(temp, req.chapters)
                     } catch (_: Exception) {
                     }
                 }

@@ -23,6 +23,7 @@ import 'export_sheet.dart';
 import 'filter_sheet.dart';
 import 'pip_view.dart';
 import 'import_media.dart';
+import 'markers_sheet.dart';
 import 'missing_files.dart';
 import 'effects_sheet.dart';
 import '../effects/parts_model.dart';
@@ -1016,10 +1017,29 @@ class _EditorScreenState extends State<_Editor>
           stage: 2,
           onTap: () => showBackgroundSheet(context, c, _engine),
         ),
+        EditorTool(
+          'Marker',
+          Icons.flag_outlined,
+          stage: 0,
+          onTap: () {
+            if (addMainMarkerAtPlayhead(c)) {
+              _toast('Marker added');
+            } else {
+              _toast('Move the playhead onto a video first');
+            }
+          },
+        ),
       ];
     }
     final common = [
       split,
+      if (sel.clip.isMedia)
+        EditorTool(
+          'Markers',
+          Icons.flag_outlined,
+          stage: 0,
+          onTap: () => showMarkersSheet(context, c, _waves),
+        ),
       EditorTool(
         'Copy',
         Icons.copy_outlined,

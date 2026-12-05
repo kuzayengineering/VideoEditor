@@ -2,11 +2,13 @@ import 'dart:math' as math;
 
 import 'audio_fx.dart';
 import 'color_grade.dart';
+import 'markers.dart';
 import 'media_info.dart';
 import 'text_spec.dart';
 
 export 'audio_fx.dart';
 export 'color_grade.dart';
+export 'markers.dart';
 export 'media_info.dart';
 export 'text_spec.dart';
 
@@ -811,7 +813,28 @@ class Clip {
     this.audioFx,
     this.anchor,
     this.smoothSlowMo = false,
+    this.markers = const [],
   });
+
+  /// Markers on this clip (in its file's time, sorted), including any
+  /// outside the trimmed part (they show again if it is lengthened).
+  final List<ClipMarker> markers;
+
+  /// The markers inside the trimmed part, with where each falls from the
+  /// clip's start on the timeline.
+  List<(ClipMarker, int)> get visibleMarkers => [
+    for (final m in markers)
+      // (A marker on a cut belongs to the piece that starts there.)
+      if (reversed
+          ? m.sourceUs > sourceInUs && m.sourceUs <= sourceOutUs
+          : m.sourceUs >= sourceInUs && m.sourceUs < sourceOutUs)
+        (
+          m,
+          ((reversed ? sourceOutUs - m.sourceUs : m.sourceUs - sourceInUs) /
+                  speed)
+              .round(),
+        ),
+  ]..sort((a, b) => a.$2.compareTo(b.$2));
 
   /// Slowed down: new in-between frames are made when exporting, so slow
   /// motion plays smoothly instead of showing each frame for longer.
@@ -1119,6 +1142,7 @@ class Clip {
     ClipAnchor? anchor,
     bool clearAnchor = false,
     bool? smoothSlowMo,
+    List<ClipMarker>? markers,
   }) {
     return Clip(
       id: id ?? this.id,
@@ -1156,6 +1180,7 @@ class Clip {
       audioFx: audioFx ?? this.audioFx,
       anchor: clearAnchor ? null : (anchor ?? this.anchor),
       smoothSlowMo: smoothSlowMo ?? this.smoothSlowMo,
+      markers: markers ?? this.markers,
     );
   }
 
@@ -1193,6 +1218,7 @@ class Clip {
     if (audioFx != null && !audioFx!.isNeutral) 'audioFx': audioFx!.toJson(),
     if (anchor != null) 'anchor': anchor!.toJson(),
     if (smoothSlowMo) 'smooth': true,
+    if (markers.isNotEmpty) 'markers': [for (final m in markers) m.toJson()],
   };
 
   factory Clip.fromJson(Map<String, Object?> json) {
@@ -1245,6 +1271,7 @@ class Clip {
       audioFx: AudioFx.fromJson(json['audioFx']),
       anchor: ClipAnchor.fromJson(json['anchor']),
       smoothSlowMo: json['smooth'] as bool? ?? false,
+      markers: ClipMarker.listFromJson(json['markers']),
     );
   }
 }

@@ -85,7 +85,11 @@ class ExportSettings {
     this.creationTime,
     this.keepLocation = true,
     this.location,
+    this.chapters = true,
   });
+
+  /// Save the main video's markers as chapters in the file.
+  final bool chapters;
 
   /// Keep where the first clip was filmed (its map location) in the file.
   final bool keepLocation;
@@ -181,6 +185,7 @@ class ExportSettings {
     bool? keepLocation,
     String? location,
     bool clearLocation = false,
+    bool? chapters,
   }) {
     final range = dynamicRange ?? this.dynamicRange;
     var chosenCodec = codec ?? this.codec;
@@ -198,6 +203,7 @@ class ExportSettings {
       creationTime: creationTime ?? this.creationTime,
       keepLocation: keepLocation ?? this.keepLocation,
       location: clearLocation ? null : (location ?? this.location),
+      chapters: chapters ?? this.chapters,
     );
   }
 

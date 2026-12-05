@@ -498,7 +498,10 @@ class FfmpegEngine implements MediaEngine {
       await File(f.key).writeAsString(f.value);
     }
     final job = FfmpegExportJob._(this, plan, output, encoder)
-      ..location = settings.keepLocation ? settings.location : null;
+      ..location = settings.keepLocation ? settings.location : null
+      ..chapters = settings.chapters
+          ? request.project.chapters
+          : const <(int, String)>[];
     _running = job;
     await job._start();
     return job;
@@ -528,6 +531,9 @@ class FfmpegExportJob implements ExportJob {
 
   /// Where the first clip was filmed, written into the finished file.
   String? location;
+
+  /// Chapters to save in the file (start, title).
+  List<(int, String)> chapters = const [];
   final _controller = StreamController<ExportProgress>.broadcast();
   Process? _process;
   bool _cancelled = false;
@@ -602,6 +608,11 @@ class FfmpegExportJob implements ExportJob {
         try {
           await setMp4Location(File(_output), where);
         } catch (_) {} // the video itself is fine without it
+      }
+      if (chapters.isNotEmpty) {
+        try {
+          await setMp4Chapters(File(_output), chapters);
+        } catch (_) {}
       }
       _emit(
         const ExportProgress(

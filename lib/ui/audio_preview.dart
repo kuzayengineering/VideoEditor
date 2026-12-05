@@ -232,7 +232,11 @@ class WaveformCache extends ChangeNotifier {
 
   void ensureFor(Project project) {
     if (!engine.supportsMedia) return;
-    for (final t in [project.mainTrack, ...project.audioTracks]) {
+    for (final t in [
+      project.mainTrack,
+      ...project.overlayTracks,
+      ...project.audioTracks,
+    ]) {
       for (final c in t.clips) {
         if (c.media != null && !c.media!.hasAudio) continue;
         final source = c.sourcePath;

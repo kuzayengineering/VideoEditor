@@ -20,6 +20,37 @@ object Mp4Location {
     private const val XYZ = "©xyz"
 
     fun set(file: File, iso6709: String) {
+        val text = iso6709.toByteArray(Charsets.ISO_8859_1)
+        val xyzBody = ByteBuffer.allocate(4 + text.size)
+            .putShort(text.size.toShort())
+            .putShort(0x15c7.toShort()) // language: English, as phones write it
+            .put(text)
+            .array()
+        setUserData(file, XYZ, box(XYZ, xyzBody))
+    }
+
+    /**
+     * Chapters (start in microseconds, title) as a Nero "chpl" entry, which
+     * players such as VLC and many others read (the same one FFmpeg writes).
+     */
+    fun setChapters(file: File, chapters: List<Pair<Long, String>>) {
+        if (chapters.isEmpty()) return
+        val list = chapters.take(255)
+        val out = ByteArrayOutputStream()
+        val head = ByteBuffer.allocate(9).putInt(0x01000000).putInt(0).put(list.size.toByte())
+        out.write(head.array())
+        for ((startUs, title) in list) {
+            var t = title.toByteArray(Charsets.UTF_8)
+            if (t.size > 255) t = t.copyOf(255)
+            out.write(ByteBuffer.allocate(9).putLong(startUs * 10).put(t.size.toByte()).array())
+            out.write(t)
+        }
+        setUserData(file, "chpl", box("chpl", out.toByteArray()))
+    }
+
+    /** Puts [entry] (a whole box of [type]) into the movie's user data,
+     * replacing an earlier one of that type. */
+    private fun setUserData(file: File, type: String, entry: ByteArray) {
         RandomAccessFile(file, "rw").use { f ->
             val length = f.length()
             // Top-level boxes: type, position, size.
@@ -44,7 +75,7 @@ object Mp4Location {
             f.readFully(moov)
             // (A 64-bit size header on the movie box: leave the file alone.)
             if (ByteBuffer.wrap(moov).getInt(0) == 1) return
-            val updated = moovWithLocation(moov, iso6709)
+            val updated = moovWithEntry(moov, type, entry)
 
             val next = boxes.getOrNull(i + 1)
             if (next == null) {
@@ -72,16 +103,9 @@ object Mp4Location {
         }
     }
 
-    /** [moov] (a whole "moov" box) with a "©xyz" location in its "udta" box. */
-    private fun moovWithLocation(moov: ByteArray, iso6709: String): ByteArray {
-        val text = iso6709.toByteArray(Charsets.ISO_8859_1)
-        val xyzBody = ByteBuffer.allocate(4 + text.size)
-            .putShort(text.size.toShort())
-            .putShort(0x15c7.toShort()) // language: English, as phones write it
-            .put(text)
-            .array()
-        val xyz = box(XYZ, xyzBody)
-
+    /** [moov] (a whole "moov" box) with [xyz] (a box of [type]) in its
+     * "udta" box. */
+    private fun moovWithEntry(moov: ByteArray, type: String, xyz: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
         var hadUdta = false
         for ((t, s, e) in children(moov, 8, moov.size)) {
@@ -89,7 +113,7 @@ object Mp4Location {
                 hadUdta = true
                 val inner = ByteArrayOutputStream()
                 for ((t2, s2, e2) in children(moov, s + 8, e)) {
-                    if (t2 != XYZ) inner.write(moov, s2, e2 - s2)
+                    if (t2 != type) inner.write(moov, s2, e2 - s2)
                 }
                 inner.write(xyz)
                 out.write(box("udta", inner.toByteArray()))

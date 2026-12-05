@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../engine/media_engine.dart';
 import '../model/export_settings.dart';
+import '../model/project.dart';
 import 'editor_controller.dart';
 
 /// Export settings: resolution, frame rate, quality, HDR/SDR, format, folder.
@@ -264,6 +265,22 @@ class _ExportSheetState extends State<_ExportSheet> {
                         '(if it has one), so galleries can show it on a map.'
                   : 'No location is saved in the video.',
             ),
+            if (widget.controller.project.chapters.isNotEmpty)
+              section(
+                'Chapters',
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Save markers as chapters'),
+                  value: s.chapters,
+                  onChanged: (v) => _update(s.copyWith(chapters: v)),
+                ),
+                note: s.chapters
+                    ? 'The main video\'s ${widget.controller.project.chapters.length} '
+                          'markers become chapters players can jump between '
+                          '(e.g. VLC). Name markers in the Markers panel to '
+                          'title them.'
+                    : 'No chapters are saved.',
+              ),
             section(
               'Save to',
               ListTile(

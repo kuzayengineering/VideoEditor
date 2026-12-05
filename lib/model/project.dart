@@ -9,6 +9,7 @@ export 'captions.dart';
 export 'clip.dart';
 export 'file_naming.dart';
 export 'layer_anchors.dart';
+export 'marker_sync.dart';
 
 /// The shape of the video frame (the "canvas").
 class CanvasRatio {

@@ -444,6 +444,11 @@ class AndroidMediaEngine implements MediaEngine {
       if (s.creationTime != null)
         'createdAtMs': s.creationTime!.millisecondsSinceEpoch,
       if (s.keepLocation && s.location != null) 'location': s.location,
+      if (s.chapters)
+        'chapters': [
+          for (final (at, title) in project.chapters)
+            {'startUs': at, 'title': title},
+        ],
       'expectedFrames': frames,
       'expectedDurationUs': durationUs,
     });
