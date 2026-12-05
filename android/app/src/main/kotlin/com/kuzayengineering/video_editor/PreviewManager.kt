@@ -140,6 +140,7 @@ class PreviewManager(private val context: Context) {
                 surface?.let { created.attach(it) }
             }
             l.setScrubbing(scrubbing)
+            applyVolume()
             l.setTimeline(newSegments, newBlends.layerB, newBlends.windows, keep)
             return
         }
@@ -208,6 +209,7 @@ class PreviewManager(private val context: Context) {
                 })
             }
             player!!.repeatMode = Player.REPEAT_MODE_OFF
+            applyVolume()
             applyScrubbing()
             surface?.let { player!!.setVideoSurfaceView(it) }
         }
@@ -292,10 +294,28 @@ class PreviewManager(private val context: Context) {
         }
     }
 
-    /** Loudness of the video's own sound (0–1; louder isn't possible here). */
+    /** Loudness of the video's own sound (0–1; louder isn't possible here):
+     * the last one asked for, given to every player made later too (a
+     * new player starts loud, and the app only sends changes). */
+    private var volume = 1f
+
+    private fun applyVolume() {
+        val g = volume
+        LivePreviewGain.value = g
+        live?.setVolume(g)
+        when (val p = player) {
+            is CompositionPlayer -> try {
+                p.volume = 1f
+            } catch (_: Exception) {
+            }
+            null -> {}
+            else -> p.volume = g
+        }
+    }
+
     fun setVolume(v: Double) {
-        live?.setVolume(v.toFloat().coerceIn(0f, 1f))
-        player?.volume = v.toFloat().coerceIn(0f, 1f)
+        volume = v.toFloat().coerceIn(0f, 1f)
+        applyVolume()
     }
 
     fun pause() {

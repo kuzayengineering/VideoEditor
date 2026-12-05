@@ -81,6 +81,46 @@ class GainEnvelopeProcessor(
     }
 }
 
+/** The preview's loudness right now (the clip under the playhead's volume
+ * and fades, set by the app many times a second). */
+object LivePreviewGain {
+    @Volatile var value = 1f
+}
+
+/**
+ * Applies [LivePreviewGain] to the sound inside the effects player (the
+ * preview player used for clips with speed changes and other effects), so
+ * volume and mute work there too: its own volume control can't be relied
+ * on.
+ */
+class LiveGainProcessor : BaseAudioProcessor() {
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+        ) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val g = LivePreviewGain.value
+        val isFloat = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        val out = replaceOutputBuffer(inputBuffer.remaining())
+        inputBuffer.order(ByteOrder.nativeOrder())
+        if (isFloat) {
+            while (inputBuffer.remaining() >= 4) out.putFloat(inputBuffer.float * g)
+        } else {
+            while (inputBuffer.remaining() >= 2) {
+                val v = (inputBuffer.short * g).toInt()
+                out.putShort(min(32767, max(-32768, v)).toShort())
+            }
+        }
+        inputBuffer.position(inputBuffer.limit())
+        out.flip()
+    }
+}
+
 /** Reads a file's sound and summarises its loudness, 100 values per second. */
 object Waveform {
     fun peaks(context: Context, source: String): ByteArray {

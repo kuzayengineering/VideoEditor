@@ -344,11 +344,11 @@ object CompositionFactory {
             // Export: pitch, equalizer, delay and reverb too. (The preview
             // plays clips with sound effects through its own small players.)
             withGain -> soundEffects(s) + gainProcessors(s)
-            // Preview: only the fade under a mixing transition (the player's
-            // volume does the rest).
+            // Preview: the fade under a mixing transition, and the app's
+            // live volume (see LiveGainProcessor).
             s.blendOutUs > 0 ->
-                listOf(GainEnvelopeProcessor(1f, 0, s.blendOutUs, s.timelineUs))
-            else -> listOf()
+                listOf(GainEnvelopeProcessor(1f, 0, s.blendOutUs, s.timelineUs), LiveGainProcessor())
+            else -> listOf(LiveGainProcessor())
         }
         val builder = EditedMediaItem.Builder(mediaItem)
             .setEffects(Effects(audio, video))
