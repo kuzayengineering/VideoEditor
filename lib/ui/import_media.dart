@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../engine/android/android_engine.dart';
@@ -140,9 +142,38 @@ Future<List<Clip>> pickAndReadAudio(
   MediaEngine engine,
   int startUs,
 ) async {
+  // From a video: the gallery picker (with pictures and lengths). From a
+  // file: the file browser (music, sound effects, any video file).
+  var fromVideo = false;
+  if (Platform.isAndroid) {
+    final choice = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.video_library_outlined),
+              title: const Text('Sound from a video'),
+              subtitle: const Text('Pick from your videos (with previews)'),
+              onTap: () => Navigator.pop(context, true),
+            ),
+            ListTile(
+              leading: const Icon(Icons.library_music_outlined),
+              title: const Text('Music or sound file'),
+              subtitle: const Text('Browse files'),
+              onTap: () => Navigator.pop(context, false),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !context.mounted) return const [];
+    fromVideo = choice;
+  }
   final List<PickedMedia> picked;
   try {
-    picked = await engine.pickAudio();
+    picked = fromVideo ? await engine.pickVideos() : await engine.pickAudio();
   } catch (e) {
     if (context.mounted) {
       _showError(context, 'Could not open the file picker.\n\n$e');
@@ -157,11 +188,13 @@ Future<List<Clip>> pickAndReadAudio(
       final info = await engine.probe(p.source);
       if (!info.hasAudio) throw Exception('it has no sound');
       if (info.durationUs <= 0) throw Exception('it has no length');
+      // The gallery picker hides real names ("PXL_…"); look it up.
+      final real = fromVideo ? await engine.realFileName(p.source) : null;
       clips.add(
         Clip(
           id: 0,
           kind: ClipKind.audio,
-          name: niceFileName(p.displayName),
+          name: niceFileName(real ?? p.displayName),
           sourcePath: p.source,
           media: info,
           sourceDurationUs: info.durationUs,
