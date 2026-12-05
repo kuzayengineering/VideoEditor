@@ -136,6 +136,7 @@ class AndroidMediaEngine implements MediaEngine {
         '${clip.sourcePath.hashCode.toUnsigned(32).toRadixString(16)}_'
         '${clip.sourceInUs}_${clip.sourceOutUs}';
     final out = File('${dir.path}/$key.mp4');
+    lastReverseNote = null;
     if (!await out.exists()) {
       // Ask for progress while the phone works on it.
       final timer = Timer.periodic(const Duration(milliseconds: 300), (
@@ -151,6 +152,7 @@ class AndroidMediaEngine implements MediaEngine {
           'outUs': clip.sourceOutUs,
           'output': out.path,
         });
+        lastReverseNote = await _channel.invokeMethod<String>('reverseNote');
       } on PlatformException catch (e) {
         throw Exception(e.message ?? 'Reversing failed.');
       } finally {
@@ -179,6 +181,9 @@ class AndroidMediaEngine implements MediaEngine {
       return null;
     }
   }
+
+  /// How the last reverse went, if it needed the slower way (and why).
+  String? lastReverseNote;
 
   /// True when [source] is a streaming-format (fragmented) MP4, which
   /// can't be jumped around in well (see Seekable.kt).

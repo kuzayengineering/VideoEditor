@@ -44,6 +44,10 @@
             </intent-filter>
         </activity>
         <service
+            android:name=".WorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProcessing" />
+        <service
             android:name=".ExportService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />

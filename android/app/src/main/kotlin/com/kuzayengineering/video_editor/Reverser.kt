@@ -41,10 +41,16 @@ object Reverser {
     @Volatile var progress = 0.0
         private set
 
+    /** How the last reverse went, if it needed the slower way (and why). */
+    @Volatile var note: String? = null
+        private set
+
     private const val TIMEOUT_US = 10_000L
 
     fun reverse(context: Context, source: String, inUs: Long, outUs: Long, output: String) {
         progress = 0.0
+        note = null
+        val started = System.currentTimeMillis()
         val uri = Uri.parse(source)
         val part = File("$output.part")
         part.delete()
@@ -68,17 +74,24 @@ object Reverser {
         // Fast way first (frames kept in batches and handed over in reverse
         // order); if this phone can't do that, the slower frame-by-frame way.
         var expected = 0
+        var why = ""
         val fastOk = try {
             expected = writeReversed(context, uri, inUs, outUs, part, rotation, audio, fast = true)
-            countVideoFrames(part) == expected
+            val got = countVideoFrames(part)
+            if (got != expected) why = "it made $got of $expected frames"
+            got == expected
         } catch (e: Throwable) {
             // Including running out of memory: the slower way needs little.
+            why = "${e.javaClass.simpleName}: ${e.message}"
             false
         }
         if (!fastOk) {
             part.delete()
             progress = 0.1
+            val slowStart = System.currentTimeMillis()
             writeReversed(context, uri, inUs, outUs, part, rotation, audio, fast = false)
+            note = "The fast way failed after ${(slowStart - started) / 1000} s ($why); " +
+                "the slower way took ${(System.currentTimeMillis() - slowStart) / 1000} s."
         }
         if (!part.renameTo(File(output))) throw IllegalStateException("Could not save the reversed copy.")
         progress = 1.0
@@ -375,7 +388,19 @@ object Reverser {
         // memory and closed the app), and at most 30: the phone's frame
         // queue holds 64 in all, shared with the decoder's own working
         // frames, and asking for too many there stops the app outright.
-        val batch = if (fast) (250L * 1024 * 1024 / bytesPerFrame).toInt().coerceIn(4, 30) else 0
+        // Bigger batches mean less decoding again (4K HDR at 250 MB was only
+        // 10 frames, so each second was decoded several times): a fifth of
+        // the memory free now, between 250 and 700 MB.
+        val free = try {
+            val info = android.app.ActivityManager.MemoryInfo()
+            (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                .getMemoryInfo(info)
+            info.availMem
+        } catch (_: Exception) {
+            0L
+        }
+        val budget = (free / 5).coerceIn(250L * 1024 * 1024, 700L * 1024 * 1024)
+        val batch = if (fast) (budget / bytesPerFrame).toInt().coerceIn(4, 30) else 0
         var reader: ImageReader? = null
         var writer: ImageWriter? = null
         var readerThread: HandlerThread? = null

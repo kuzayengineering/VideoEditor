@@ -98,11 +98,14 @@ class MainActivity : FlutterActivity() {
                 val outUs = call.argument<Number>("outUs")!!.toLong()
                 val output = call.argument<String>("output")!!
                 background(result) {
-                    Reverser.reverse(applicationContext, source, inUs, outUs, output)
+                    WorkService.keepAlive(applicationContext, "Reversing a clip", { Reverser.progress }) {
+                        Reverser.reverse(applicationContext, source, inUs, outUs, output)
+                    }
                     output
                 }
             }
             "reverseProgress" -> result.success(Reverser.progress)
+            "reverseNote" -> result.success(Reverser.note)
             "isFragmented" -> {
                 val source = call.argument<String>("source")!!
                 background(result) { Seekable.isFragmented(applicationContext, source) }
@@ -111,7 +114,9 @@ class MainActivity : FlutterActivity() {
                 val source = call.argument<String>("source")!!
                 val output = call.argument<String>("output")!!
                 background(result) {
-                    Seekable.copy(applicationContext, source, output)
+                    WorkService.keepAlive(applicationContext, "Preparing a video for editing", { Seekable.progress }) {
+                        Seekable.copy(applicationContext, source, output)
+                    }
                     output
                 }
             }
@@ -128,7 +133,9 @@ class MainActivity : FlutterActivity() {
                 val source = call.argument<String>("source")!!
                 val output = call.argument<String>("output")!!
                 background(result) {
-                    Seekable.reencode(applicationContext, source, output)
+                    WorkService.keepAlive(applicationContext, "Re-processing a video", { Seekable.progress }) {
+                        Seekable.reencode(applicationContext, source, output)
+                    }
                     output
                 }
             }

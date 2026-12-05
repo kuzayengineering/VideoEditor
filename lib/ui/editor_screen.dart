@@ -427,6 +427,25 @@ class _EditorScreenState extends State<_Editor>
           (proxy) {
             if (!mounted) return;
             c.attachReverseProxy(clip.id, proxy);
+            final engine = _engine;
+            final note = engine is AndroidMediaEngine
+                ? engine.lastReverseNote
+                : null;
+            if (note != null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  duration: const Duration(seconds: 10),
+                  content: Text(
+                    '"${clip.name}" was reversed the slower way. $note',
+                  ),
+                  action: SnackBarAction(
+                    label: 'Copy',
+                    onPressed: () =>
+                        Clipboard.setData(ClipboardData(text: note)),
+                  ),
+                ),
+              );
+            }
           },
           onError: (Object e) {
             if (!mounted) return;
