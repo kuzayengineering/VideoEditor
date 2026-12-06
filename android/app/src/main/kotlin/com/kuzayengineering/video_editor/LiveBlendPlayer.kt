@@ -144,6 +144,7 @@ class LiveBlendPlayer(
                 surfaces = setUpGl()
             } catch (e: Throwable) {
                 Log.e(TAG, "live preview: GL set-up failed", e)
+                EffectStatus.fail("The live preview", e)
                 broken = true
                 main.post { onFailed() }
             }
@@ -592,16 +593,26 @@ class LiveBlendPlayer(
         // with HDR's own (BT.2020) formula, as Media3 does. Left to the
         // graphics driver they came out with the ordinary-video formula:
         // dull and greenish.
-        val yuv = hdr && yuvSupported()
-        val p = if (yuv) {
-            yuvProgram ?: GlProgram(LAYER_VERTEX_ES3, LAYER_FRAGMENT_YUV).also {
-                it.setBufferAttribute(
-                    "aFramePosition",
-                    GlUtil.getNormalizedCoordinateBounds(),
-                    GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
-                )
-                yuvProgram = it
+        var yuv = hdr && yuvSupported()
+        if (yuv && yuvProgram == null) {
+            yuvProgram = try {
+                GlProgram(LAYER_VERTEX_ES3, LAYER_FRAGMENT_YUV).also {
+                    it.setBufferAttribute(
+                        "aFramePosition",
+                        GlUtil.getNormalizedCoordinateBounds(),
+                        GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+                    )
+                }
+            } catch (e: Throwable) {
+                // This phone can't: the driver's own colours instead.
+                Log.w(TAG, "live preview: YUV reading not available", e)
+                yuvChecked = false
+                yuv = false
+                null
             }
+        }
+        val p = if (yuv) {
+            yuvProgram!!
         } else {
             layerProgram ?: GlProgram(LAYER_VERTEX, LAYER_FRAGMENT).also {
                 it.setBufferAttribute(

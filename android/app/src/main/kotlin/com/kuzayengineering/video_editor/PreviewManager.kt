@@ -127,6 +127,7 @@ class PreviewManager(private val context: Context) {
                 // Can't mix on this phone: once, back to one player.
                 if (!liveFailed) {
                     liveFailed = true
+                    val why = EffectStatus.error
                     val s = segments
                     val c = canvas
                     val b = blends
@@ -134,6 +135,13 @@ class PreviewManager(private val context: Context) {
                     live = null
                     segments = emptyList()
                     setTimeline(s, c.first, c.second, b)
+                    // Say why (the rebuild cleared it): transitions are now
+                    // plain cuts in the preview (the export still has them).
+                    EffectStatus.failText(
+                        "Transitions can't be shown live on this phone, so the " +
+                            "preview shows plain cuts (the export has them). " +
+                            (why ?: ""),
+                    )
                 }
             }.also { created ->
                 live = created
