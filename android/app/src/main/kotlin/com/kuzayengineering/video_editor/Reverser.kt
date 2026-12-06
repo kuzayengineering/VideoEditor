@@ -369,13 +369,18 @@ object Reverser {
         // to start from one).
         val frameTimes = ArrayList<Long>()
         val keyFrames = ArrayList<Long>()
-        ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        // From the full frame at or before the clip's start (not the start
+        // of the file: a few seconds late in a long video took seconds).
+        ex.seekTo(inUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        if (ex.sampleTime < 0 || ex.sampleTime > inUs) ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        val span = maxOf(1L, outUs - inUs)
         while (true) {
             val t = ex.sampleTime
             if (t < 0) break
             if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) keyFrames += t
             if (t in inUs until outUs) frameTimes += t
             if (t > outUs + 2_000_000) break
+            progress = 0.1 + 0.02 * ((t - inUs).toDouble() / span).coerceIn(0.0, 1.0)
             ex.advance()
         }
         frameTimes.sort()
@@ -586,7 +591,7 @@ object Reverser {
                         img.timestamp = outPtsOf(idx) * 1000
                         writer!!.queueInputImage(img)
                         done++
-                        progress = 0.1 + 0.88 * done / n
+                        progress = 0.12 + 0.86 * done / n
                     }
                     end = start
                 }
@@ -632,7 +637,7 @@ object Reverser {
                         }
                     }
                 }
-                progress = 0.1 + 0.88 * (k + 1) / n
+                progress = 0.12 + 0.86 * (k + 1) / n
             }
             encoder.signalEndOfInputStream()
             // The rest comes out, up to the end-of-stream mark.
