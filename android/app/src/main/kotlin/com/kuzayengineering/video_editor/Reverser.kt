@@ -2,7 +2,6 @@ package com.kuzayengineering.video_editor
 
 import android.content.Context
 import android.graphics.ImageFormat
-import android.hardware.DataSpace
 import android.hardware.HardwareBuffer
 import android.media.Image
 import android.media.ImageReader
@@ -41,7 +40,7 @@ object Reverser {
     /** Free picture slots left for the decoder beside a held batch (with
      * only 4 some phones' decoders stalled). Batch + spare stays well under
      * the phone's limit of 64. */
-    private const val SPARE = 12
+    private const val SPARE = 20
 
     @Volatile var progress = 0.0
         private set
@@ -446,20 +445,11 @@ object Reverser {
             ).apply {
                 setOnImageAvailableListener({ r -> r.acquireNextImage()?.let { images.put(it) } }, Handler(readerThread.looper))
             }
-            writer = if (Build.VERSION.SDK_INT >= 33) {
-                val dataSpace = when (transfer) {
-                    MediaFormat.COLOR_TRANSFER_HLG -> DataSpace.DATASPACE_BT2020_HLG
-                    MediaFormat.COLOR_TRANSFER_ST2084 -> DataSpace.DATASPACE_BT2020_PQ
-                    else -> DataSpace.DATASPACE_BT709
-                }
-                ImageWriter.Builder(surface)
-                    .setMaxImages(batch + SPARE)
-                    .setImageFormat(ImageFormat.PRIVATE)
-                    .setDataSpace(dataSpace)
-                    .build()
-            } else {
-                ImageWriter.newInstance(surface, batch + SPARE, ImageFormat.PRIVATE)
-            }
+            // The plain way: the pictures are handed over as they come from
+            // the decoder (opaque, with their own colour information). A
+            // writer built with its own colour space counts as a different
+            // kind on some phones, which then refuse the pictures.
+            writer = ImageWriter.newInstance(surface, batch + SPARE, ImageFormat.PRIVATE)
         }
 
         val decoder = MediaCodec.createDecoderByType(srcMime)
