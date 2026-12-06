@@ -38,6 +38,11 @@ import kotlin.math.min
  * Sound: decoded, reversed sample by sample, and re-encoded.
  */
 object Reverser {
+    /** Free picture slots left for the decoder beside a held batch (with
+     * only 4 some phones' decoders stalled). Batch + spare stays well under
+     * the phone's limit of 64. */
+    private const val SPARE = 12
+
     @Volatile var progress = 0.0
         private set
 
@@ -93,15 +98,23 @@ object Reverser {
         // order); if this phone can't do that, the slower frame-by-frame way.
         var expected = 0
         var why = ""
-        val fastOk = try {
-            expected = writeReversed(context, uri, inUs, outUs, part, rotation, audio, fast = true)
-            val got = countVideoFrames(part)
-            if (got != expected) why = "it made $got of $expected frames"
-            got == expected
-        } catch (e: Throwable) {
-            // Including running out of memory: the slower way needs little.
-            why = "${e.javaClass.simpleName}: ${e.message}"
-            false
+        // Fast way, with smaller batches if the decoder stalls (some need
+        // more free picture slots than others).
+        var fastOk = false
+        for (cap in intArrayOf(24, 12, 6)) {
+            fastOk = try {
+                part.delete()
+                progress = 0.1
+                expected = writeReversed(context, uri, inUs, outUs, part, rotation, audio, fast = true, cap = cap)
+                val got = countVideoFrames(part)
+                if (got != expected) why = "it made $got of $expected frames"
+                got == expected
+            } catch (e: Throwable) {
+                // Including running out of memory: the slower way needs little.
+                why = "${e.javaClass.simpleName}: ${e.message} (batches of $cap)"
+                false
+            }
+            if (fastOk || !why.contains("decoder stopped")) break
         }
         if (!fastOk) {
             part.delete()
@@ -124,11 +137,12 @@ object Reverser {
         rotation: Int,
         audio: EncodedAudio?,
         fast: Boolean,
+        cap: Int = 24,
     ): Int {
         val muxer = MediaMuxer(part.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         muxer.setOrientationHint(rotation)
         try {
-            return reverseVideo(context, uri, inUs, outUs, muxer, audio, fast)
+            return reverseVideo(context, uri, inUs, outUs, muxer, audio, fast, cap)
         } finally {
             try {
                 muxer.release()
@@ -337,6 +351,7 @@ object Reverser {
         muxer: MediaMuxer,
         audio: EncodedAudio?,
         fast: Boolean,
+        cap: Int = 24,
     ): Int {
         val ex = MediaExtractor()
         ex.setDataSource(context, uri, null)
@@ -418,7 +433,7 @@ object Reverser {
             0L
         }
         val budget = (free / 5).coerceIn(250L * 1024 * 1024, 700L * 1024 * 1024)
-        val batch = if (fast) (budget / bytesPerFrame).toInt().coerceIn(4, 30) else 0
+        val batch = if (fast) (budget / bytesPerFrame).toInt().coerceIn(4, cap) else 0
         var reader: ImageReader? = null
         var writer: ImageWriter? = null
         var readerThread: HandlerThread? = null
@@ -426,7 +441,7 @@ object Reverser {
         if (fast) {
             readerThread = HandlerThread("reverse-frames").apply { start() }
             reader = ImageReader.newInstance(
-                width, height, ImageFormat.PRIVATE, batch + 4,
+                width, height, ImageFormat.PRIVATE, batch + SPARE,
                 HardwareBuffer.USAGE_VIDEO_ENCODE or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE,
             ).apply {
                 setOnImageAvailableListener({ r -> r.acquireNextImage()?.let { images.put(it) } }, Handler(readerThread.looper))
@@ -438,12 +453,12 @@ object Reverser {
                     else -> DataSpace.DATASPACE_BT709
                 }
                 ImageWriter.Builder(surface)
-                    .setMaxImages(batch + 4)
+                    .setMaxImages(batch + SPARE)
                     .setImageFormat(ImageFormat.PRIVATE)
                     .setDataSpace(dataSpace)
                     .build()
             } else {
-                ImageWriter.newInstance(surface, batch + 4, ImageFormat.PRIVATE)
+                ImageWriter.newInstance(surface, batch + SPARE, ImageFormat.PRIVATE)
             }
         }
 
@@ -508,7 +523,7 @@ object Reverser {
         val n = frameTimes.size
         // Nothing coming out of the decoder for this long: give up (the
         // slower way is tried next) rather than wait forever.
-        val stallMs = 15_000L
+        val stallMs = if (fast) 5_000L else 15_000L
         /** When frame [i] (source order) appears in the reversed copy. */
         fun outPtsOf(i: Int): Long = max(0L, outUs - (if (i + 1 < n) frameTimes[i + 1] else outUs))
         try {
