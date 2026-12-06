@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../engine/android/android_engine.dart';
 import '../engine/media_engine.dart';
 import '../model/project.dart';
+import 'video_browser.dart';
 
 /// Lets the user pick videos, reads each one, and returns them as clips.
 /// Files that can't be read are reported, the rest are still added.
@@ -155,7 +156,7 @@ Future<List<Clip>> pickAndReadAudio(
             ListTile(
               leading: const Icon(Icons.video_library_outlined),
               title: const Text('Sound from a video'),
-              subtitle: const Text('Pick from your videos (with previews)'),
+              subtitle: const Text('Browse your video folders, with previews'),
               onTap: () => Navigator.pop(context, true),
             ),
             ListTile(
@@ -173,7 +174,7 @@ Future<List<Clip>> pickAndReadAudio(
   }
   final List<PickedMedia> picked;
   try {
-    picked = fromVideo ? await engine.pickVideos() : await engine.pickAudio();
+    picked = fromVideo ? await browseVideos(context) : await engine.pickAudio();
   } catch (e) {
     if (context.mounted) {
       _showError(context, 'Could not open the file picker.\n\n$e');
@@ -188,13 +189,11 @@ Future<List<Clip>> pickAndReadAudio(
       final info = await engine.probe(p.source);
       if (!info.hasAudio) throw Exception('it has no sound');
       if (info.durationUs <= 0) throw Exception('it has no length');
-      // The gallery picker hides real names ("PXL_…"); look it up.
-      final real = fromVideo ? await engine.realFileName(p.source) : null;
       clips.add(
         Clip(
           id: 0,
           kind: ClipKind.audio,
-          name: niceFileName(real ?? p.displayName),
+          name: niceFileName(p.displayName),
           sourcePath: p.source,
           media: info,
           sourceDurationUs: info.durationUs,

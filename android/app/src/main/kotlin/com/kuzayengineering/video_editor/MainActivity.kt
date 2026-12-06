@@ -98,6 +98,18 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+            "videoFolders" -> withVideoAccess {
+                background(result) { VideoLibrary.folders(applicationContext) }
+            }
+            "videosIn" -> {
+                val bucket = call.argument<String>("folder")!!
+                background(result) { VideoLibrary.videosIn(applicationContext, bucket) }
+            }
+            "videoThumb" -> {
+                val uri = call.argument<String>("uri")!!
+                val size = call.argument<Int>("size") ?: 256
+                background(result) { VideoLibrary.thumbnail(applicationContext, uri, size) }
+            }
             "realFileName" -> {
                 val source = call.argument<String>("source")!!
                 withVideoAccess { result.success(realFileName(Uri.parse(source))) }
