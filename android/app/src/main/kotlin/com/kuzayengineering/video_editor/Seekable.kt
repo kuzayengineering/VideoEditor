@@ -39,6 +39,13 @@ object Seekable {
     @Volatile var progress = 0.0
         private set
 
+    /** Asked to stop (the Cancel button): the copy being made is dropped. */
+    @Volatile var cancelled = false
+
+    private fun checkCancel() {
+        if (cancelled) throw java.util.concurrent.CancellationException("Cancelled")
+    }
+
     /** True when [source] is a fragmented (streaming) MP4. */
     fun isFragmented(context: Context, source: String): Boolean {
         val uri = Uri.parse(source)
@@ -168,6 +175,7 @@ object Seekable {
                     continue
                 }
                 if (size < 0) break
+                checkCancel()
                 val to = map[track]
                 if (to != null) {
                     val time = ex.sampleTime
@@ -309,7 +317,13 @@ object Seekable {
      * frames are far apart. Re-compressed at a generous data rate (the
      * file's own, or more), so the quality loss is very small.
      */
-    fun reencode(context: Context, source: String, output: String) {
+    fun reencode(
+        context: Context,
+        source: String,
+        output: String,
+        startUs: Long = 0,
+        endUs: Long = -1,
+    ) {
         if (File(output).exists()) return
         progress = 0.0
         val out = File(output)
@@ -376,7 +390,18 @@ object Seekable {
                     })
                     .build()
                 transformer = t
-                val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.parse(source))).build()
+                // Only the part the project uses (with room to trim).
+                val media = MediaItem.Builder().setUri(Uri.parse(source)).apply {
+                    if (startUs > 0 || endUs > 0) {
+                        setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(startUs / 1000)
+                                .apply { if (endUs > 0) setEndPositionMs(endUs / 1000) }
+                                .build()
+                        )
+                    }
+                }.build()
+                val item = EditedMediaItem.Builder(media).build()
                 val composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build())
                     .setHdrMode(Composition.HDR_MODE_KEEP_HDR)
                     .build()
@@ -388,6 +413,13 @@ object Seekable {
         }
         val holder = ProgressHolder()
         while (!done.await(500, TimeUnit.MILLISECONDS)) {
+            if (cancelled) {
+                handler.post { transformer?.cancel() }
+                Thread.sleep(300)
+                thread.quitSafely()
+                part.delete()
+                checkCancel()
+            }
             val read = CountDownLatch(1)
             handler.post {
                 transformer?.let {

@@ -230,6 +230,8 @@ class AndroidMediaEngine implements MediaEngine {
   Future<String> makeSeekable(
     String source, {
     bool reencode = false,
+    int startUs = 0,
+    int endUs = -1,
     void Function(double fraction)? onProgress,
   }) async {
     final base = await getApplicationSupportDirectory();
@@ -237,7 +239,8 @@ class AndroidMediaEngine implements MediaEngine {
     await dir.create(recursive: true);
     final out = File(
       '${dir.path}/${source.hashCode.toUnsigned(32).toRadixString(16)}'
-      '${reencode ? 'k' : ''}.mp4',
+      '${reencode ? 'k' : ''}'
+      '${startUs > 0 || endUs > 0 ? '_${startUs}_$endUs' : ''}.mp4',
     );
     if (await out.exists()) return out.path;
     final timer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
@@ -247,7 +250,12 @@ class AndroidMediaEngine implements MediaEngine {
     try {
       await _channel.invokeMethod<String>(
         reencode ? 'reencodeForEditing' : 'makeSeekable',
-        {'source': source, 'output': out.path},
+        {
+          'source': source,
+          'output': out.path,
+          'startUs': startUs,
+          'endUs': endUs,
+        },
       );
     } on PlatformException catch (e) {
       throw Exception(e.message ?? 'The editing copy could not be made.');
@@ -256,6 +264,10 @@ class AndroidMediaEngine implements MediaEngine {
     }
     return out.path;
   }
+
+  /// Stops the editing copy being made (its half-made file is removed).
+  Future<void> cancelEditingCopy() =>
+      _channel.invokeMethod<void>('cancelEditingCopy');
 
   @override
   Future<String?> realFileName(String source) async {

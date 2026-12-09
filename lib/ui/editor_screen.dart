@@ -578,7 +578,9 @@ class _EditorScreenState extends State<_Editor>
   }
 
   /// Re-process: an editing copy of the selected clip's video with a full
-  /// frame every second, for videos the preview can't jump around in.
+  /// frame every second, for videos the preview can't jump around in. Only
+  /// the parts the project uses are copied (with a few seconds spare on each
+  /// side, so clips can still be lengthened a little).
   Future<void> _reprocessSelected() async {
     final clip = c.selected?.clip;
     final source = clip?.sourcePath;
@@ -593,9 +595,11 @@ class _EditorScreenState extends State<_Editor>
         content: Text(
           'Makes an editing copy of "${clip.name}" with a full frame every '
           'second, so the preview can jump to and step through any frame. '
-          'It is re-compressed once at a very high quality (the difference is '
-          'hard to see). Every clip from this video uses the copy. A long '
-          'video can take several minutes.',
+          'Only the parts of the video this project uses are copied (plus '
+          '$_spareSeconds seconds on each side, so clips can still be '
+          'lengthened a little). It is re-compressed once at a very high '
+          'quality (the difference is hard to see). Every clip from this '
+          'video uses the copy. You can stop it at any time.',
         ),
         actions: [
           TextButton(
@@ -609,16 +613,59 @@ class _EditorScreenState extends State<_Editor>
         ],
       ),
     );
-    if (go == true && mounted) await _prepareCopy(source, reencode: true);
+    if (go != true || !mounted) return;
+    await _prepareCopy(
+      source,
+      reencode: true,
+      ranges: _usedRanges(source, clip.sourceDurationUs),
+    );
   }
 
-  /// Makes the editing copy of [source] (with progress) and switches every
-  /// clip from it to the copy.
-  Future<void> _prepareCopy(String source, {required bool reencode}) async {
+  static const _spareSeconds = 5;
+
+  /// The parts of [source] the project's clips use, each with a few seconds
+  /// spare on both sides; parts close together are joined into one.
+  List<(int, int)> _usedRanges(String source, int durationUs) {
+    const spare = _spareSeconds * 1000000;
+    const joinGap = 30 * 1000000;
+    final parts = <(int, int)>[
+      for (final p in c.project.allPlacements)
+        if (p.clip.sourcePath == source)
+          (
+            // Whole milliseconds, the copy's own precision.
+            math.max(0, p.clip.sourceInUs - spare) ~/ 1000 * 1000,
+            (durationUs > 0
+                    ? math.min(durationUs, p.clip.sourceOutUs + spare)
+                    : p.clip.sourceOutUs + spare) ~/
+                1000 *
+                1000,
+          ),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    final merged = <(int, int)>[];
+    for (final r in parts) {
+      if (merged.isNotEmpty && r.$1 - merged.last.$2 < joinGap) {
+        final last = merged.removeLast();
+        merged.add((last.$1, math.max(last.$2, r.$2)));
+      } else {
+        merged.add(r);
+      }
+    }
+    return merged;
+  }
+
+  /// Makes the editing copy of [source] (with progress and a Stop button)
+  /// and switches every clip from it to the copy. With [ranges], one copy is
+  /// made per part, and clip times are moved to match the copy.
+  Future<void> _prepareCopy(
+    String source, {
+    required bool reencode,
+    List<(int, int)>? ranges,
+  }) async {
     final engine = _engine;
     if (engine is! AndroidMediaEngine || !mounted) return;
     final name = _nameOf(source);
     final progress = ValueNotifier<double>(0);
+    final stopping = ValueNotifier<bool>(false);
     final navigator = Navigator.of(context, rootNavigator: true);
     showDialog<void>(
       context: context,
@@ -635,7 +682,8 @@ class _EditorScreenState extends State<_Editor>
               children: [
                 Text(
                   reencode
-                      ? 'Re-processing "$name" (one time)…'
+                      ? 'Re-processing the parts of "$name" this project '
+                            'uses (one time)…'
                       : '"$name" is saved in a streaming format, which '
                             'can\'t be jumped around in. The app makes an '
                             'editing copy once (the same picture and sound, '
@@ -647,37 +695,139 @@ class _EditorScreenState extends State<_Editor>
               ],
             ),
           ),
+          actions: [
+            ValueListenableBuilder<bool>(
+              valueListenable: stopping,
+              builder: (context, stop, _) => TextButton(
+                onPressed: stop
+                    ? null
+                    : () {
+                        stopping.value = true;
+                        engine.cancelEditingCopy();
+                      },
+                child: Text(stop ? 'Stopping…' : 'Stop'),
+              ),
+            ),
+          ],
         ),
       ),
     );
-    String? copy;
+    final parts = ranges ?? const [(0, -1)];
+    final copies = <String>[];
     try {
-      copy = await engine.makeSeekable(
-        source,
-        reencode: reencode,
-        onProgress: (f) => progress.value = f,
-      );
+      for (var i = 0; i < parts.length && !stopping.value; i++) {
+        final (start, end) = parts[i];
+        copies.add(
+          await engine.makeSeekable(
+            source,
+            reencode: reencode,
+            startUs: start,
+            endUs: end,
+            onProgress: (f) => progress.value = (i + f) / parts.length,
+          ),
+        );
+      }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !stopping.value) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('"$name" could not be prepared: $e')),
         );
       }
     } finally {
       navigator.pop();
-      progress.dispose();
     }
-    if (copy == null || !mounted) return;
+    final stopped = stopping.value;
+    progress.dispose();
+    stopping.dispose();
+    if (!mounted) return;
+    if (stopped) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Stopped. "$name" was not changed.')),
+      );
+      return;
+    }
+    if (copies.length != parts.length) return;
+    if (ranges == null) {
+      var project = c.project;
+      for (final p in project.allPlacements.toList()) {
+        if (p.clip.sourcePath == source) {
+          project = project.updateClip(
+            p.clip.id,
+            (x) => x.copyWith(sourcePath: copies.single),
+          );
+        }
+      }
+      c.apply(project);
+      return;
+    }
+    c.apply(_switchToPartCopies(source, ranges, copies));
+  }
+
+  /// The project with every clip from [source] using the part copy that
+  /// holds it, its times moved to match where that part starts.
+  Project _switchToPartCopies(
+    String source,
+    List<(int, int)> ranges,
+    List<String> copies,
+  ) {
+    int? partOf(int inUs, int outUs) {
+      for (var i = 0; i < ranges.length; i++) {
+        if (inUs >= ranges[i].$1 && outUs <= ranges[i].$2) return i;
+      }
+      return null;
+    }
+
     var project = c.project;
     for (final p in project.allPlacements.toList()) {
-      if (p.clip.sourcePath == source) {
-        project = project.updateClip(
-          p.clip.id,
-          (x) => x.copyWith(sourcePath: copy),
-        );
-      }
+      final clip = p.clip;
+      final anchor = clip.anchor;
+      final anchorPart = anchor != null && anchor.source == source
+          ? partOf(anchor.sourceUs, anchor.sourceUs)
+          : null;
+      final part = clip.sourcePath == source
+          ? partOf(clip.sourceInUs, clip.sourceOutUs)
+          : null;
+      if (part == null && anchorPart == null) continue;
+      project = project.updateClip(clip.id, (x) {
+        var y = x;
+        if (anchorPart != null) {
+          final start = ranges[anchorPart].$1;
+          y = y.copyWith(
+            anchor: ClipAnchor(
+              anchor!.clipId,
+              copies[anchorPart],
+              anchor.sourceUs - start,
+            ),
+          );
+        }
+        if (part != null) {
+          final (start, end) = ranges[part];
+          final length = end - start;
+          final proxy = y.reverseProxy;
+          y = y.copyWith(
+            sourcePath: copies[part],
+            sourceInUs: y.sourceInUs - start,
+            sourceOutUs: y.sourceOutUs - start,
+            sourceDurationUs: length,
+            media: y.media?.withDuration(length),
+            markers: [
+              for (final m in y.markers)
+                if (m.sourceUs >= start && m.sourceUs <= end)
+                  m.copyWith(sourceUs: m.sourceUs - start),
+            ],
+            reverseProxy: proxy == null
+                ? null
+                : ReverseProxy(
+                    proxy.path,
+                    proxy.sourceInUs - start,
+                    proxy.sourceOutUs - start,
+                  ),
+          );
+        }
+        return y;
+      });
     }
-    c.apply(project);
+    return project;
   }
 
   String _nameOf(String source) => c.project.allPlacements

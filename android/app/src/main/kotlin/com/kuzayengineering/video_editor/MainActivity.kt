@@ -136,6 +136,7 @@ class MainActivity : FlutterActivity() {
             "makeSeekable" -> {
                 val source = call.argument<String>("source")!!
                 val output = call.argument<String>("output")!!
+                Seekable.cancelled = false
                 background(result, longWork) {
                     WorkService.keepAlive(applicationContext, "Preparing a video for editing", { Seekable.progress }) {
                         Seekable.copy(applicationContext, source, output)
@@ -144,6 +145,10 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "seekableProgress" -> result.success(Seekable.progress)
+            "cancelEditingCopy" -> {
+                Seekable.cancelled = true
+                result.success(null)
+            }
             "keyFrameGap" -> {
                 val source = call.argument<String>("source")!!
                 background(result) { Seekable.keyFrameGapUs(applicationContext, source) }
@@ -155,9 +160,14 @@ class MainActivity : FlutterActivity() {
             "reencodeForEditing" -> {
                 val source = call.argument<String>("source")!!
                 val output = call.argument<String>("output")!!
+                Seekable.cancelled = false
                 background(result, longWork) {
                     WorkService.keepAlive(applicationContext, "Re-processing a video", { Seekable.progress }) {
-                        Seekable.reencode(applicationContext, source, output)
+                        Seekable.reencode(
+                            applicationContext, source, output,
+                            (call.argument<Number>("startUs"))?.toLong() ?: 0L,
+                            (call.argument<Number>("endUs"))?.toLong() ?: -1L,
+                        )
                     }
                     output
                 }

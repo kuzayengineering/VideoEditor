@@ -66,6 +66,22 @@ class MediaInfo {
 
   bool get isHdr => transfer.isHdr;
 
+  /// The same facts for a copy of part of the file, [durationUs] long.
+  MediaInfo withDuration(int durationUs) => MediaInfo(
+    durationUs: durationUs,
+    width: width,
+    height: height,
+    frameRate: frameRate,
+    transfer: transfer,
+    bitDepth: bitDepth,
+    hasVideo: hasVideo,
+    hasAudio: hasAudio,
+    codec: codec,
+    wideGamut: wideGamut,
+    createdAtMs: createdAtMs,
+    videoBitRate: videoBitRate,
+  );
+
   /// "3840×2160 · 60 fps · HDR · HLG"
   String get summary {
     final fps = frameRate == frameRate.roundToDouble()
