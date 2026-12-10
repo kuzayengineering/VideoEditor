@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../engine/media_engine.dart';
 import '../model/export_settings.dart';
 import '../model/project.dart';
+import '../model/text_date.dart';
 import 'editor_controller.dart';
 
 /// Export settings: resolution, frame rate, quality, HDR/SDR, format, folder.
@@ -38,6 +39,15 @@ class _ExportSheetState extends State<_ExportSheet> {
   /// was made before the app kept this).
   DateTime? _firstClipDate;
 
+  /// A date in an opening text overlay ("December 10, 2026"), used when the
+  /// first clip's file has no recording date.
+  late final (DateTime, String)? _textDate = openingTextDate(
+    widget.controller.project,
+  );
+
+  /// The recording date, else the opening text's date.
+  DateTime? get _sourceDate => _firstClipDate ?? _textDate?.$1;
+
   @override
   void initState() {
     super.initState();
@@ -57,7 +67,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   }
 
   Future<void> _pickDate() async {
-    final start = (s.customDate ?? _firstClipDate ?? DateTime.now()).toLocal();
+    final start = (s.customDate ?? _sourceDate ?? DateTime.now()).toLocal();
     final day = await showDatePicker(
       context: context,
       initialDate: start,
@@ -242,11 +252,16 @@ class _ExportSheetState extends State<_ExportSheet> {
               ),
               note: switch (s.date) {
                 ExportDate.firstClip =>
-                  _firstClipDate == null
-                      ? 'The first clip has no recording date, so the export '
-                            'time is used.'
-                      : 'Recorded ${_describeDate(_firstClipDate!)}. Galleries '
-                            'sort the video by this date.',
+                  _firstClipDate != null
+                      ? 'Recorded ${_describeDate(_firstClipDate!)}. Galleries '
+                            'sort the video by this date.'
+                      : _textDate != null
+                      ? 'The first clip has no recording date, so the date '
+                            'in the text "${_textDate.$2}" is used: '
+                            '${_describeDate(_textDate.$1)}. Galleries sort '
+                            'the video by this date.'
+                      : 'The first clip has no recording date, so the export '
+                            'time is used.',
                 ExportDate.now => 'The moment the export starts.',
                 ExportDate.custom =>
                   '${_describeDate(s.resolveDate())} · tap "Choose…" to change.',
@@ -360,7 +375,7 @@ class _ExportSheetState extends State<_ExportSheet> {
                 if (!context.mounted) return;
                 _update(
                   s.copyWith(
-                    creationTime: s.resolveDate(firstClipDate: _firstClipDate),
+                    creationTime: s.resolveDate(firstClipDate: _sourceDate),
                     location: location,
                     clearLocation: location == null,
                   ),
