@@ -14,12 +14,16 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.MimeTypes
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
@@ -354,6 +358,44 @@ object Seekable {
         // rate for its size (about 10 Mb/s for 720p at 30 fps).
         val floor = (pixels * fps * 0.36f).toInt()
         val rate = maxOf(floor, (bitrate * 1.5).toInt()).coerceAtMost(150_000_000)
+        // Normally the sound is copied as it is. Some downloaded files'
+        // sound can't be written that way ("muxer error"), so on a failure
+        // it is tried once more with the sound re-encoded too.
+        val firstTry = runCatching {
+            transform(context, source, part, startUs, endUs, rate, hdr, reencodeAudio = false)
+        }.exceptionOrNull()
+        if (firstTry is java.util.concurrent.CancellationException) throw firstTry
+        if (firstTry != null) {
+            Log.w("Seekable", "Editing copy failed, trying with the sound re-encoded", firstTry)
+            progress = 0.0
+            val secondTry = runCatching {
+                transform(context, source, part, startUs, endUs, rate, hdr, reencodeAudio = true)
+            }.exceptionOrNull()
+            if (secondTry is java.util.concurrent.CancellationException) throw secondTry
+            if (secondTry != null) {
+                throw IllegalStateException(
+                    "The editing copy could not be made: ${describe(secondTry)}" +
+                        " (first try: ${describe(firstTry)})",
+                    secondTry,
+                )
+            }
+        }
+        if (!part.renameTo(out)) throw IllegalStateException("Could not save the editing copy.")
+        progress = 1.0
+    }
+
+    /** One attempt at the re-encoded copy, written to [part]. */
+    private fun transform(
+        context: Context,
+        source: String,
+        part: File,
+        startUs: Long,
+        endUs: Long,
+        rate: Int,
+        hdr: Boolean,
+        reencodeAudio: Boolean,
+    ) {
+        part.delete()
         val thread = android.os.HandlerThread("editing-copy").apply { start() }
         val handler = android.os.Handler(thread.looper)
         val done = CountDownLatch(1)
@@ -373,6 +415,7 @@ object Seekable {
                 val t = Transformer.Builder(context)
                     .setLooper(thread.looper)
                     .setVideoMimeType(if (hdr) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+                    .apply { if (reencodeAudio) setAudioMimeType(MimeTypes.AUDIO_AAC) }
                     .setEncoderFactory(encoders)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
@@ -401,7 +444,10 @@ object Seekable {
                         )
                     }
                 }.build()
-                val item = EditedMediaItem.Builder(media).build()
+                val item = EditedMediaItem.Builder(media).apply {
+                    // Any sound step makes it re-encode the sound.
+                    if (reencodeAudio) setEffects(Effects(listOf(PassThroughAudio()), emptyList()))
+                }.build()
                 val composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build())
                     .setHdrMode(Composition.HDR_MODE_KEEP_HDR)
                     .build()
@@ -434,9 +480,37 @@ object Seekable {
         thread.quitSafely()
         failure?.let {
             part.delete()
-            throw IllegalStateException("The editing copy could not be made: ${it.message}", it)
+            throw it
         }
-        if (!part.renameTo(out)) throw IllegalStateException("Could not save the editing copy.")
-        progress = 1.0
+    }
+
+    /** An error and its causes, e.g. "Muxer error ← Unsupported audio format". */
+    private fun describe(e: Throwable): String {
+        val parts = mutableListOf<String>()
+        var t: Throwable? = e
+        while (t != null && parts.size < 4) {
+            val text = t.message ?: t.javaClass.simpleName
+            if (parts.lastOrNull() != text) parts.add(text)
+            t = t.cause
+        }
+        return parts.joinToString(" ← ")
+    }
+
+    /** Leaves the sound as it is (its presence makes the sound re-encoded). */
+    private class PassThroughAudio : BaseAudioProcessor() {
+        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+            if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+                inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+            ) {
+                throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+            }
+            return inputAudioFormat
+        }
+
+        override fun queueInput(inputBuffer: ByteBuffer) {
+            val out = replaceOutputBuffer(inputBuffer.remaining())
+            out.put(inputBuffer)
+            out.flip()
+        }
     }
 }
