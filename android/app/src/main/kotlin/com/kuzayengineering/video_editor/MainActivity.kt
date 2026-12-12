@@ -332,8 +332,19 @@ class MainActivity : FlutterActivity() {
                         "busy" to busy?.first,
                         "busyMs" to (busy?.second ?: 0L),
                         "error" to EffectStatus.error,
+                        "copies" to PreviewCopies.statusText(),
                     )
                 )
+            }
+            "previewSmooth" -> {
+                preview.setSmoothCopies(call.argument<Boolean>("on") ?: true)
+                result.success(null)
+            }
+            "previewCopiesBytes" -> background(result) { PreviewCopies.bytesUsed(applicationContext) }
+            "previewCopiesDelete" -> background(result) {
+                PreviewCopies.deleteAll(applicationContext)
+                runOnUiThread { preview.refresh() }
+                null
             }
             "previewClearError" -> { EffectStatus.clearError(); result.success(null) }
             "renderTransition" -> {

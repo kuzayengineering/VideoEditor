@@ -15,6 +15,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import androidx.media3.common.C
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -384,8 +385,12 @@ object Seekable {
         progress = 1.0
     }
 
-    /** One attempt at the re-encoded copy, written to [part]. */
-    private fun transform(
+    /**
+     * One attempt at a re-encoded copy, written to [part]. Also used for the
+     * smaller preview copies (see PreviewCopies), with their own progress
+     * and stop.
+     */
+    internal fun transform(
         context: Context,
         source: String,
         part: File,
@@ -394,6 +399,10 @@ object Seekable {
         rate: Int,
         hdr: Boolean,
         reencodeAudio: Boolean,
+        iFrameSeconds: Float = 1f,
+        videoEffects: List<Effect> = emptyList(),
+        onProgress: (Double) -> Unit = { progress = it },
+        isCancelled: () -> Boolean = { cancelled },
     ) {
         part.delete()
         val thread = android.os.HandlerThread("editing-copy").apply { start() }
@@ -407,7 +416,7 @@ object Seekable {
                     .setRequestedVideoEncoderSettings(
                         VideoEncoderSettings.Builder()
                             .setBitrate(rate)
-                            .setiFrameIntervalSeconds(1f)
+                            .setiFrameIntervalSeconds(iFrameSeconds)
                             .build()
                     )
                     .setEnableFallback(true)
@@ -446,7 +455,11 @@ object Seekable {
                 }.build()
                 val item = EditedMediaItem.Builder(media).apply {
                     // Any sound step makes it re-encode the sound.
-                    if (reencodeAudio) setEffects(Effects(listOf(PassThroughAudio()), emptyList()))
+                    val audio: List<AudioProcessor> =
+                        if (reencodeAudio) listOf(PassThroughAudio()) else emptyList()
+                    if (audio.isNotEmpty() || videoEffects.isNotEmpty()) {
+                        setEffects(Effects(audio, videoEffects))
+                    }
                 }.build()
                 val composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build())
                     .setHdrMode(Composition.HDR_MODE_KEEP_HDR)
@@ -459,18 +472,18 @@ object Seekable {
         }
         val holder = ProgressHolder()
         while (!done.await(500, TimeUnit.MILLISECONDS)) {
-            if (cancelled) {
+            if (isCancelled()) {
                 handler.post { transformer?.cancel() }
                 Thread.sleep(300)
                 thread.quitSafely()
                 part.delete()
-                checkCancel()
+                throw java.util.concurrent.CancellationException("Cancelled")
             }
             val read = CountDownLatch(1)
             handler.post {
                 transformer?.let {
                     if (it.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        progress = (holder.progress / 100.0).coerceIn(0.0, 0.99)
+                        onProgress((holder.progress / 100.0).coerceIn(0.0, 0.99))
                     }
                 }
                 read.countDown()
@@ -485,7 +498,7 @@ object Seekable {
     }
 
     /** An error and its causes, e.g. "Muxer error ← Unsupported audio format". */
-    private fun describe(e: Throwable): String {
+    internal fun describe(e: Throwable): String {
         val parts = mutableListOf<String>()
         var t: Throwable? = e
         while (t != null && parts.size < 4) {

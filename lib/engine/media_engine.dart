@@ -612,7 +612,10 @@ abstract class OverlayPlayer {
 
 /// What the preview's frame-by-frame effects are doing.
 class PreviewStatus {
-  const PreviewStatus({this.busy, this.busyMs = 0, this.error});
+  const PreviewStatus({this.busy, this.busyMs = 0, this.error, this.copies});
+
+  /// Smooth-preview copies being made, in words, if any.
+  final String? copies;
 
   /// The effect a frame is waiting for (e.g. 'Eye color'), if any.
   final String? busy;

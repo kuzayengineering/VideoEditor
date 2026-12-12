@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'app_services.dart';
 import 'app_settings.dart';
+import 'engine/android/android_engine.dart';
 import 'ui/home_screen.dart';
 
 Future<void> main() async {
@@ -13,6 +15,17 @@ Future<void> main() async {
   if (Platform.isWindows) MediaKit.ensureInitialized();
   await AppSettings.instance.load();
   final services = await AppServices.create();
+  final engine = services.engine;
+  if (engine is AndroidMediaEngine) {
+    // Smooth-preview copies on or off, now and whenever it's changed.
+    var smooth = AppSettings.instance.smoothPreview;
+    unawaited(engine.setSmoothPreview(smooth));
+    AppSettings.instance.addListener(() {
+      if (AppSettings.instance.smoothPreview == smooth) return;
+      smooth = AppSettings.instance.smoothPreview;
+      unawaited(engine.setSmoothPreview(smooth));
+    });
+  }
   runApp(VideoEditorApp(services: services));
 }
 

@@ -89,7 +89,62 @@ class PreviewManager(private val context: Context) {
         return out
     }
 
+    /** The timeline as the app sent it (original files). */
+    private var sentSegments: List<Segment> = emptyList()
+    private var sentBlends: BlendInput? = null
+
+    init {
+        PreviewCopies.onReady = { source ->
+            val uses = sentSegments.any { it.source == source } ||
+                sentBlends?.layerB?.any { it.source == source } == true
+            if (uses) refresh()
+        }
+    }
+
+    /** Shows the timeline again with the copies as they are now. */
+    fun refresh() {
+        if (sentSegments.isEmpty()) return
+        segments = emptyList()
+        setTimeline(sentSegments, canvas.first, canvas.second, sentBlends)
+    }
+
+    /** Smooth-preview copies on or off (Settings). */
+    fun setSmoothCopies(on: Boolean) {
+        if (PreviewCopies.enabled == on) return
+        PreviewCopies.enabled = on
+        refresh()
+    }
+
+    /**
+     * Shows [given] (and its transitions). Videos play from their
+     * smooth-preview copies where one is ready (see PreviewCopies); copies
+     * still missing are asked for, and the preview switches to each when
+     * it's done.
+     */
     fun setTimeline(
+        given: List<Segment>,
+        canvasWidth: Int,
+        canvasHeight: Int,
+        newBlends: BlendInput? = null,
+    ) {
+        sentSegments = given
+        sentBlends = newBlends
+        PreviewCopies.want(
+            context,
+            (given + (newBlends?.layerB ?: emptyList())).map { it.source }.distinct(),
+        )
+        fun copies(list: List<Segment>) = list.map { s ->
+            PreviewCopies.copyOf(context, s.source)?.let { s.copy(source = it) } ?: s
+        }
+        applyTimeline(
+            copies(given),
+            canvasWidth,
+            canvasHeight,
+            newBlends?.let { it.copy(layerB = copies(it.layerB)) },
+        )
+    }
+
+    private fun applyTimeline(
         given: List<Segment>,
         canvasWidth: Int,
         canvasHeight: Int,
@@ -106,7 +161,7 @@ class PreviewManager(private val context: Context) {
         if (newBlends != null && liveFailed) {
             // Plain cuts (the outgoing clip whole, then the incoming one).
             segments = emptyList()
-            setTimeline(given, canvasWidth, canvasHeight, null)
+            applyTimeline(given, canvasWidth, canvasHeight, null)
             blends = newBlends
             return
         }
@@ -134,7 +189,7 @@ class PreviewManager(private val context: Context) {
                     live?.release()
                     live = null
                     segments = emptyList()
-                    setTimeline(s, c.first, c.second, b)
+                    applyTimeline(s, c.first, c.second, b)
                     // Say why (the rebuild cleared it): transitions are now
                     // plain cuts in the preview (the export still has them).
                     EffectStatus.failText(
@@ -201,7 +256,7 @@ class PreviewManager(private val context: Context) {
                         layersFailed = true
                         val s = segments
                         segments = emptyList()
-                        main.post { setTimeline(s, canvas.first, canvas.second, blends) }
+                        main.post { applyTimeline(s, canvas.first, canvas.second, blends) }
                     }
                 })
             }
@@ -381,6 +436,8 @@ class PreviewManager(private val context: Context) {
         segments = emptyList()
         blends = null
         starts = LongArray(0)
+        sentSegments = emptyList()
+        sentBlends = null
     }
 }
 

@@ -265,6 +265,18 @@ class AndroidMediaEngine implements MediaEngine {
     return out.path;
   }
 
+  /// Smooth-preview copies (small copies the preview plays) on or off.
+  Future<void> setSmoothPreview(bool on) =>
+      _channel.invokeMethod<void>('previewSmooth', {'on': on});
+
+  /// Space the smooth-preview copies take, in bytes.
+  Future<int> previewCopiesBytes() async =>
+      (await _channel.invokeMethod<num>('previewCopiesBytes'))?.toInt() ?? 0;
+
+  /// Deletes the smooth-preview copies (made again when needed).
+  Future<void> deletePreviewCopies() =>
+      _channel.invokeMethod<void>('previewCopiesDelete');
+
   /// Stops the editing copy being made (its half-made file is removed).
   Future<void> cancelEditingCopy() =>
       _channel.invokeMethod<void>('cancelEditingCopy');
@@ -664,6 +676,7 @@ class AndroidPreviewPlayer implements PreviewPlayer {
       busy: m['busy'] as String?,
       busyMs: (m['busyMs'] as num?)?.toInt() ?? 0,
       error: m['error'] as String?,
+      copies: m['copies'] as String?,
     );
   }
 

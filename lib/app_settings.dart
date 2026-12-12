@@ -34,6 +34,17 @@ class AppSettings extends ChangeNotifier {
     _saveTimer = Timer(const Duration(milliseconds: 600), _save);
   }
 
+  /// The preview plays small copies of the videos, so dragging the
+  /// timeline keeps up (the export uses the originals). On unless changed.
+  bool get smoothPreview => _smoothPreview;
+  bool _smoothPreview = true;
+  set smoothPreview(bool value) {
+    if (value == _smoothPreview) return;
+    _smoothPreview = value;
+    notifyListeners();
+    _save();
+  }
+
   /// Each project's timeline zoom (pixels per second), by project id, so
   /// a project opens zoomed as it was left.
   final Map<String, double> _zooms = {};
@@ -62,6 +73,7 @@ class AppSettings extends ChangeNotifier {
       if (await _file!.exists()) {
         final json = jsonDecode(await _file!.readAsString()) as Map;
         _neutralColors = json['neutralColors'] as bool? ?? false;
+        _smoothPreview = json['smoothPreview'] as bool? ?? true;
         _textOpacity = ((json['textOpacity'] as num?)?.toDouble() ?? 0.8).clamp(
           0.1,
           1.0,
@@ -89,6 +101,7 @@ class AppSettings extends ChangeNotifier {
         jsonEncode({
           'neutralColors': _neutralColors,
           'textOpacity': _textOpacity,
+          'smoothPreview': _smoothPreview,
           'timelineZoom': _zooms,
         }),
       );

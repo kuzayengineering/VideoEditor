@@ -200,6 +200,19 @@ class PreviewView extends StatelessWidget {
                             ),
                           ),
                         ),
+                      if (controller.previewCopies != null &&
+                          controller.effectWorking == null &&
+                          (reverseJobs?.running.isEmpty ?? true) &&
+                          controller.transitionsPreparing.isEmpty)
+                        Positioned(
+                          left: 8,
+                          top: 8,
+                          child: IgnorePointer(
+                            child: _CopiesBadge(
+                              text: controller.previewCopies!,
+                            ),
+                          ),
+                        ),
                       if (controller.effectError != null)
                         Positioned(
                           left: 8,
@@ -451,6 +464,28 @@ class _WorkingBadge extends StatelessWidget {
             style: const TextStyle(color: Colors.white, fontSize: 12),
           ),
         ],
+      ),
+    ),
+  );
+}
+
+/// Smooth-preview copies being made (quiet: the preview works meanwhile).
+class _CopiesBadge extends StatelessWidget {
+  const _CopiesBadge({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Text(
+        text,
+        style: const TextStyle(color: Colors.white70, fontSize: 11),
       ),
     ),
   );

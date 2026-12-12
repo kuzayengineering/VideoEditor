@@ -175,6 +175,11 @@ class EditorController extends ChangeNotifier {
   String? get effectWorking => _effectWorking;
   String? _effectWorking;
 
+  /// Smooth-preview copies being made, in words (e.g. "Making
+  /// smooth-preview copy… 40 %"), or null.
+  String? get previewCopies => _previewCopies;
+  String? _previewCopies;
+
   /// Why an effect could not be shown, in words (until dismissed).
   String? get effectError => _effectError;
   String? _effectError;
@@ -190,9 +195,12 @@ class EditorController extends ChangeNotifier {
         _statusAsked = false;
         if (_disposed) return;
         final working = st.busy != null && st.busyMs > 400 ? st.busy : null;
-        if (working != _effectWorking || st.error != _effectError) {
+        if (working != _effectWorking ||
+            st.error != _effectError ||
+            st.copies != _previewCopies) {
           _effectWorking = working;
           _effectError = st.error;
+          _previewCopies = st.copies;
           notifyListeners();
         }
       },
