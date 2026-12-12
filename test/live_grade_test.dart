@@ -110,46 +110,46 @@ void main() {
     expect(player.grades.last[id]!.first, closeTo(0.3, 1e-9));
   });
 
-  test(
-    'fast scrubbing jumps to key frames, slow or resting is exact',
-    () async {
-      final clip = Clip(
-        id: 0,
-        kind: ClipKind.video,
-        name: 'v',
-        sourcePath: 'v.mp4',
-        media: const MediaInfo(durationUs: 60 * s, width: 3840, height: 2160),
-        sourceDurationUs: 60 * s,
-        sourceInUs: 0,
-        sourceOutUs: 60 * s,
-      );
-      final c = EditorController(
-        Project.empty(id: 'p', frameRate: 30).insertMedia([clip]),
-      );
-      final player = _Player();
-      c.attachPreview(player);
-      await Future<void>.delayed(Duration.zero);
+  test('dragging jumps to key frames; very slow or resting is exact', () async {
+    final clip = Clip(
+      id: 0,
+      kind: ClipKind.video,
+      name: 'v',
+      sourcePath: 'v.mp4',
+      media: const MediaInfo(durationUs: 60 * s, width: 3840, height: 2160),
+      sourceDurationUs: 60 * s,
+      sourceInUs: 0,
+      sourceOutUs: 60 * s,
+    );
+    final c = EditorController(
+      Project.empty(id: 'p', frameRate: 30).insertMedia([clip]),
+    );
+    final player = _Player();
+    c.attachPreview(player);
+    await Future<void>.delayed(Duration.zero);
 
-      Future<List<(int, bool, int)>> drag(int stepUs) async {
-        player.seeks.clear();
-        for (var i = 0; i < 8; i++) {
-          c.seek(c.playheadUs + stepUs);
-          await Future<void>.delayed(const Duration(milliseconds: 16));
-        }
-        return [...player.seeks];
-      }
-
-      // Slow: a frame per screen refresh is real time: exact frames.
-      final slow = await drag(33333);
-      expect(slow.every((x) => x.$3 == 0), isTrue);
-      // Fast: half a second per refresh (30× real time): key frames.
-      final fast = await drag(s ~/ 2);
-      expect(fast.last.$3, greaterThan(500000));
-      // Resting: the exact frame follows.
+    Future<List<(int, bool, int)>> drag(int stepUs) async {
       player.seeks.clear();
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(player.seeks.single.$2, isTrue);
-      expect(player.seeks.single.$1, c.playheadUs);
-    },
-  );
+      for (var i = 0; i < 8; i++) {
+        c.seek(c.playheadUs + stepUs);
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+      return [...player.seeks];
+    }
+
+    // Very slow (finding one frame): exact frames once moving.
+    final slow = await drag(2000);
+    expect(slow.skip(1).every((x) => x.$3 == 0), isTrue);
+    // Real time: the nearest full frames while moving.
+    final normal = await drag(33333);
+    expect(normal.skip(1).every((x) => x.$3 >= 600000), isTrue);
+    // Fast: half a second per refresh (30× real time): key frames.
+    final fast = await drag(s ~/ 2);
+    expect(fast.last.$3, greaterThan(500000));
+    // Resting: the exact frame follows.
+    player.seeks.clear();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(player.seeks.single.$2, isTrue);
+    expect(player.seeks.single.$1, c.playheadUs);
+  });
 }

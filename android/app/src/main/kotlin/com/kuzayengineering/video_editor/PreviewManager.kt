@@ -395,7 +395,37 @@ class PreviewManager(private val context: Context) {
         player?.pause()
     }
 
+    /**
+     * The timeline time of the full frame nearest to [timeUs] (within
+     * [toleranceUs]), in the piece that's there; [timeUs] if there is none.
+     */
+    private fun snapToFullFrame(timeUs: Long, toleranceUs: Long): Long {
+        var start = 0L
+        for (s in segments) {
+            val end = start + s.timelineUs
+            if (timeUs < end || s === segments.last()) {
+                val sourceUs = s.inUs + Math.round((timeUs - start) * s.speed)
+                val frame = SyncFrames.nearest(
+                    context, s.source, sourceUs, Math.round(toleranceUs * s.speed),
+                )
+                if (frame == sourceUs || frame < s.inUs || frame >= s.outUs) return timeUs
+                return start + Math.round((frame - s.inUs) / s.speed)
+            }
+            start = end
+        }
+        return timeUs
+    }
+
     fun seek(timeUs: Long, exact: Boolean, toleranceUs: Long = 0) {
+        // Dragging: the nearest full frame shows at once (no frames to
+        // build up), in every preview mode; the exact one when it stops.
+        if (!exact && toleranceUs > 0 && segments.isNotEmpty()) {
+            val snapped = snapToFullFrame(timeUs, toleranceUs)
+            if (snapped != timeUs) {
+                seek(snapped, exact = true)
+                return
+            }
+        }
         live?.let {
             it.seek(timeUs, exact, toleranceUs)
             return
@@ -438,6 +468,7 @@ class PreviewManager(private val context: Context) {
         starts = LongArray(0)
         sentSegments = emptyList()
         sentBlends = null
+        SyncFrames.releaseAll()
     }
 }
 

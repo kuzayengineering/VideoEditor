@@ -157,9 +157,13 @@ object PreviewCopies {
         }
         if (width <= 0 || height <= 0) return null
         val short = minOf(width, height)
-        // Already small with frequent full frames: the original is as quick.
-        val gap = Seekable.keyFrameGapUs(context, source)
-        if (short <= SHORT_SIDE && fps <= 31f && gap in 1..600_000L) return null
+        // Worth a copy only when finding an exact frame is heavy: the work
+        // is about the picture size × the frames between full frames. A
+        // 720p or 1080p 30 fps video is quick enough as it is; 1080p at
+        // 60 fps and 4K get a copy.
+        val gap = Seekable.keyFrameGapUs(context, source).coerceAtLeast(500_000L)
+        val work = width.toDouble() * height * fps * (gap / 1e6)
+        if (work < 100e6) return null
         val scale = minOf(1f, SHORT_SIDE.toFloat() / short)
         val pixels = (width * scale) * (height * scale)
         // Plenty for a small picture (about 3 Mb/s at 720p, 30 fps).

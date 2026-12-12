@@ -449,24 +449,26 @@ class EditorController extends ChangeNotifier {
   }
 
   /// How far from the asked-for frame a scrubbing jump may land, from how
-  /// fast the playhead is moving: none when slow (exact frames), up to a
-  /// second when fast (key frames, which show at once).
+  /// fast the playhead is moving. While the finger moves, the preview shows
+  /// the nearest full frame (these show at once; the frames between them
+  /// take a moment to build up, in 4K especially), and the exact frame when
+  /// the finger stops. Only a very slow drag (finding one frame) is exact
+  /// throughout.
   int _scrubTolerance(int movedUs) {
     final now = _dragClock.elapsedMicroseconds;
     final last = _lastDragAtUs;
     _lastDragAtUs = now;
     if (last == null || now - last > 250000) {
-      // A new drag: start from exact frames.
+      // A new drag: speed not known yet.
       _dragSpeed = 0;
-      return 0;
+      return 600000;
     }
     final dt = math.max(8000, now - last);
     final speed = movedUs / dt; // timeline seconds per real second
     _dragSpeed = 0.6 * _dragSpeed + 0.4 * speed;
-    // Up to 3× real time: exact. Faster: a tenth of a second's worth of
-    // movement, at most one second.
-    if (_dragSpeed < 3) return 0;
-    return (_dragSpeed * 100000).round().clamp(0, 1000000);
+    if (_dragSpeed < 0.25) return 0;
+    // Half a second either way, more when dragging fast (at most 3 s).
+    return (_dragSpeed * 150000).round().clamp(600000, 3000000);
   }
 
   /// Jumps to the previous (-1) or next (+1) cut between main clips (or
