@@ -56,6 +56,8 @@ data class ExportRequest(
     val expectedDurationUs: Long,
     /** The recording date to give the video (ms since 1970), if chosen. */
     val createdAtMs: Long?,
+    /** Write no date taken at all (the headers' dates set to "unknown"). */
+    val noDate: Boolean = false,
     /** Where the first clip was filmed (ISO 6709), written into the file. */
     val location: String? = null,
     /** Chapters: start (µs) and title. */
@@ -88,6 +90,7 @@ data class ExportRequest(
             expectedFrames = (m["expectedFrames"] as Number).toLong(),
             expectedDurationUs = (m["expectedDurationUs"] as Number).toLong(),
             createdAtMs = (m["createdAtMs"] as Number?)?.toLong(),
+            noDate = m["noDate"] as Boolean? ?: false,
             location = m["location"] as String?,
             chapters = (m["chapters"] as List<*>?)?.mapNotNull { c ->
                 val e = c as? Map<*, *> ?: return@mapNotNull null
@@ -367,7 +370,8 @@ object ExportManager {
         val ctx = service?.applicationContext ?: return
         io.execute {
             try {
-                req.createdAtMs?.let { Mp4Dates.set(temp, it) }
+                if (req.noDate) Mp4Dates.clear(temp)
+                else req.createdAtMs?.let { Mp4Dates.set(temp, it) }
                 req.location?.let {
                     // The video is fine without it, so a problem here is
                     // not a failed export.

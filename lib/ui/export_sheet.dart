@@ -263,6 +263,9 @@ class _ExportSheetState extends State<_ExportSheet> {
                       : 'The first clip has no recording date, so the export '
                             'time is used.',
                 ExportDate.now => 'The moment the export starts.',
+                ExportDate.none =>
+                  'No date taken is written into the file. Galleries '
+                      'usually sort it by when it was saved instead.',
                 ExportDate.custom =>
                   '${_describeDate(s.resolveDate())} · tap "Choose…" to change.',
               },

@@ -18,6 +18,11 @@ object Mp4Dates {
         RandomAccessFile(file, "rw").use { walk(it, 0, it.length(), seconds) }
     }
 
+    /** Removes the date: 0, which MP4 readers take as "not known". */
+    fun clear(file: File) {
+        RandomAccessFile(file, "rw").use { walk(it, 0, it.length(), 0L) }
+    }
+
     private fun walk(f: RandomAccessFile, start: Long, end: Long, seconds: Long) {
         var pos = start
         val type = ByteArray(4)

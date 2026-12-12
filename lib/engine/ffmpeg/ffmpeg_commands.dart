@@ -1134,7 +1134,11 @@ FfmpegExportPlan buildExportPlan({
     '-b:a',
     '${ExportSettings.audioBitrateBps}',
     // The recording date galleries sort by (otherwise the first clip's).
-    if (settings.creationTime != null) ...[
+    // None: removed (an empty value deletes it; else it's the first clip's).
+    if (!settings.writesDate) ...[
+      '-metadata',
+      'creation_time=',
+    ] else if (settings.creationTime != null) ...[
       '-metadata',
       'creation_time=${settings.creationTime!.toUtc().toIso8601String()}',
     ],

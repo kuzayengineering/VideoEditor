@@ -66,7 +66,10 @@ enum ExportResolution {
 enum ExportDate {
   firstClip('Same as first clip'),
   now('When exported'),
-  custom('Choose…');
+  custom('Choose…'),
+
+  /// No date taken written into the file.
+  none('None');
 
   const ExportDate(this.label);
   final String label;
@@ -104,7 +107,12 @@ class ExportSettings {
   final DateTime? customDate;
 
   /// The exact date written into the file, worked out when Export is
-  /// pressed (null: the engine's default).
+  /// pressed (null: the engine's default). Not used when [date] is
+  /// [ExportDate.none].
+
+  /// Whether a date taken is written into the file at all.
+  bool get writesDate => date != ExportDate.none;
+
   final DateTime? creationTime;
 
   /// The date for [date]: [firstClipDate] is when the first clip was
@@ -115,6 +123,7 @@ class ExportSettings {
       ExportDate.firstClip => firstClipDate ?? now,
       ExportDate.now => now,
       ExportDate.custom => customDate ?? now,
+      ExportDate.none => now,
     };
   }
 

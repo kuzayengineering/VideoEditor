@@ -472,7 +472,8 @@ class AndroidMediaEngine implements MediaEngine {
       'range': s.dynamicRange.name,
       'folder': s.outputFolder,
       'fileName': request.fileName,
-      if (s.creationTime != null)
+      if (!s.writesDate) 'noDate': true,
+      if (s.writesDate && s.creationTime != null)
         'createdAtMs': s.creationTime!.millisecondsSinceEpoch,
       if (s.keepLocation && s.location != null) 'location': s.location,
       if (s.chapters)
