@@ -29,14 +29,17 @@ class ThumbnailCache extends ChangeNotifier {
 
   static String _key(String source, int timeUs) => '$source@$timeUs';
 
-  /// Starts making pictures for every real clip in [project] (once per file).
+  /// Starts making pictures for every real clip in [project] (once per file),
+  /// sound clips from videos included.
   void ensureFor(Project project) {
     if (!engine.supportsMedia) return;
     for (final clip in [
       ...project.mainTrack.clips,
       for (final t in project.overlayTracks) ...t.clips,
+      // Sound taken from a video shows that video's pictures too.
+      for (final t in project.audioTracks) ...t.clips,
     ]) {
-      if (!clip.isMedia) continue;
+      if (!clip.isMedia || !clip.media!.hasVideo) continue;
       final first = clip.sourceTimeAt(0);
       if (_firstsWanted.add(_key(clip.sourcePath!, first))) {
         _firstQueue.add((clip.sourcePath!, clip.media!, first));

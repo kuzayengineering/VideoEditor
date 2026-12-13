@@ -691,7 +691,8 @@ class _TimelinePainter extends CustomPainter {
     canvas.drawRRect(rrect, Paint()..color = base);
     canvas.save();
     canvas.clipRRect(rrect);
-    if (p.clip.isMedia && thumbnails != null) {
+    if (p.clip.isMedia && p.clip.media!.hasVideo && thumbnails != null) {
+      // (Sound taken from a video shows its pictures, under the waveform.)
       _paintThumbnails(canvas, size, p, rect);
       // Darken slightly behind the text so names stay readable.
       canvas.drawRect(
