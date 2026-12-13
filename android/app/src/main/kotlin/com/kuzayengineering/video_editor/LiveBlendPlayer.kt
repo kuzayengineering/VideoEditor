@@ -122,6 +122,10 @@ class LiveBlendPlayer(
         } catch (_: Throwable) {
             false
         }).also { yuvChecked = it }
+    /** A picture has arrived from that player (until then its texture is
+     * empty, and some phones refuse to read an empty one). */
+    private var gotA = false
+    private var gotB = false
     private var blender: TransitionBlender? = null
     private var blenderFor: List<Blend>? = null
     private var drawPosted = false
@@ -431,10 +435,16 @@ class LiveBlendPlayer(
         texA = GlUtil.createExternalTexture()
         texB = GlUtil.createExternalTexture()
         val sa = SurfaceTexture(texA).apply {
-            setOnFrameAvailableListener({ scheduleDraw() }, gl)
+            setOnFrameAvailableListener({
+                gotA = true
+                scheduleDraw()
+            }, gl)
         }
         val sb = SurfaceTexture(texB).apply {
-            setOnFrameAvailableListener({ scheduleDraw() }, gl)
+            setOnFrameAvailableListener({
+                gotB = true
+                scheduleDraw()
+            }, gl)
         }
         stA = sa
         stB = sb
@@ -553,11 +563,20 @@ class LiveBlendPlayer(
                 error("Error making the screen current, EGL error 0x${Integer.toHexString(EGL14.eglGetError())}")
             }
             GLES20.glViewport(0, 0, winW, winH)
+            // Forget any earlier, already-handled error, so a failure below
+            // is reported at the step that caused it.
+            drainGlErrors()
             val s = snap
             val t = s.posUs + if (s.playing) (System.nanoTime() - s.atNs) / 1000 else 0L
             val inWindow = windows.any { t >= it.startUs && t < it.startUs + it.durationUs }
-            drawLayer(texA, matA, sizeA, hdrA, fullA, gradesA.getOrNull(s.indexA), fa)
-            if (inWindow) drawLayer(texB, matB, sizeB, hdrB, fullB, gradesB.getOrNull(s.indexB), fb)
+            step("the first picture") {
+                drawLayerSafely(gotA, texA, matA, sizeA, hdrA, fullA, gradesA.getOrNull(s.indexA), fa)
+            }
+            if (inWindow) {
+                step("the second picture") {
+                    drawLayerSafely(gotB, texB, matB, sizeB, hdrB, fullB, gradesB.getOrNull(s.indexB), fb)
+                }
+            }
             val w = windows
             val blend = blender.takeIf { blenderFor === w } ?: run {
                 blender?.release()
@@ -568,13 +587,63 @@ class LiveBlendPlayer(
             }
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, winW, winH)
-            blend.draw(arrayOf(fa, if (inWindow) fb else fa), t, winW, winH, outHlg)
+            step("mixing the two") {
+                blend.draw(arrayOf(fa, if (inWindow) fb else fa), t, winW, winH, outHlg)
+            }
             EGL14.eglSwapBuffers(d, surface)
         } catch (e: Throwable) {
             Log.e(TAG, "live preview: draw", e)
             EffectStatus.fail("The live preview", e)
             broken = true
             main.post { onFailed() }
+        }
+    }
+
+    private fun drainGlErrors() {
+        var n = 0
+        while (GLES20.glGetError() != GLES20.GL_NO_ERROR && n++ < 10) {}
+    }
+
+    /** Runs one drawing step; a failure says which step it was. */
+    private fun step(name: String, work: () -> Unit) {
+        try {
+            work()
+        } catch (e: Throwable) {
+            Log.e(TAG, "live preview: $name", e)
+            // (No cause attached: the message shown names the step.)
+            throw IllegalStateException("$name, ${e.message}")
+        }
+    }
+
+    /**
+     * [drawLayer], with two safety nets: a player that hasn't sent a
+     * picture yet gives black; and if reading HDR pictures the precise way
+     * fails on this phone, the driver's own way is used from then on.
+     */
+    private fun drawLayerSafely(
+        got: Boolean,
+        tex: Int,
+        mat: FloatArray,
+        size: FloatArray,
+        hdr: Boolean,
+        fullRange: Boolean,
+        seg: Segment?,
+        target: GlTextureInfo,
+    ) {
+        if (!got) {
+            GlUtil.focusFramebufferUsingCurrentContext(target.fboId, target.width, target.height)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            return
+        }
+        try {
+            drawLayer(tex, mat, size, hdr, fullRange, seg, target)
+        } catch (e: Throwable) {
+            if (!(hdr && yuvSupported())) throw e
+            Log.w(TAG, "live preview: precise HDR reading failed, using the driver's", e)
+            drainGlErrors()
+            yuvChecked = false
+            drawLayer(tex, mat, size, hdr, fullRange, seg, target)
         }
     }
 

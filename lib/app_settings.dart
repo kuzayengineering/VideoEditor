@@ -45,6 +45,16 @@ class AppSettings extends ChangeNotifier {
     _save();
   }
 
+  /// The folder (e.g. "DCIM/Camera") the video browser last added from; it
+  /// opens there next time.
+  String get lastVideoFolder => _lastVideoFolder;
+  String _lastVideoFolder = '';
+  set lastVideoFolder(String value) {
+    if (value == _lastVideoFolder) return;
+    _lastVideoFolder = value;
+    _save();
+  }
+
   /// Each project's timeline zoom (pixels per second), by project id, so
   /// a project opens zoomed as it was left.
   final Map<String, double> _zooms = {};
@@ -74,6 +84,7 @@ class AppSettings extends ChangeNotifier {
         final json = jsonDecode(await _file!.readAsString()) as Map;
         _neutralColors = json['neutralColors'] as bool? ?? false;
         _smoothPreview = json['smoothPreview'] as bool? ?? true;
+        _lastVideoFolder = json['lastVideoFolder'] as String? ?? '';
         _textOpacity = ((json['textOpacity'] as num?)?.toDouble() ?? 0.8).clamp(
           0.1,
           1.0,
@@ -102,6 +113,7 @@ class AppSettings extends ChangeNotifier {
           'neutralColors': _neutralColors,
           'textOpacity': _textOpacity,
           'smoothPreview': _smoothPreview,
+          'lastVideoFolder': _lastVideoFolder,
           'timelineZoom': _zooms,
         }),
       );
