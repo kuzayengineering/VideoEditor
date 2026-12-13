@@ -62,7 +62,19 @@ object Reverser {
 
     private const val TIMEOUT_US = 10_000L
 
-    fun reverse(context: Context, source: String, inUs: Long, outUs: Long, output: String) {
+    /**
+     * Makes the reversed copy of [inUs]–[outUs] of [source]. With
+     * [audioOnly] (sound clips, including sound taken from a video), only
+     * the sound is reversed, into a sound-only file.
+     */
+    fun reverse(
+        context: Context,
+        source: String,
+        inUs: Long,
+        outUs: Long,
+        output: String,
+        audioOnly: Boolean = false,
+    ) {
         // Already made (e.g. by a request from before the project was
         // opened again, which waited its turn): nothing to do.
         if (File(output).exists()) {
@@ -76,6 +88,16 @@ object Reverser {
         val uri = Uri.parse(source)
         val part = File("$output.part")
         part.delete()
+        if (audioOnly) {
+            progress = 0.05
+            val sound = reverseAudio(context, uri, inUs, outUs)
+                ?: throw IllegalStateException("This file has no sound to reverse.")
+            progress = 0.9
+            writeSoundOnly(sound, part)
+            if (!part.renameTo(File(output))) throw IllegalStateException("Could not save the reversed copy.")
+            progress = 1.0
+            return
+        }
 
         val rotation = MediaMetadataRetriever().let { r ->
             try {
@@ -174,6 +196,21 @@ object Reverser {
     // -------------------------------------------------------------------------
     // Sound
     // -------------------------------------------------------------------------
+
+    /** A sound-only MP4 (M4A) file holding [audio]. */
+    private fun writeSoundOnly(audio: EncodedAudio, file: File) {
+        val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            val track = muxer.addTrack(audio.format)
+            muxer.start()
+            for ((bytes, info) in audio.samples) {
+                muxer.writeSampleData(track, ByteBuffer.wrap(bytes), info)
+            }
+            muxer.stop()
+        } finally {
+            muxer.release()
+        }
+    }
 
     private class EncodedAudio(
         val format: MediaFormat,

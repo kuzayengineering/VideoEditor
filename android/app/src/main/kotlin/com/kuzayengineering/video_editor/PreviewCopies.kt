@@ -28,8 +28,15 @@ object PreviewCopies {
     /** Turned off in Settings: the preview uses the original files. */
     @Volatile var enabled = true
 
-    /** Called (on the main thread) when a copy of that source is ready. */
-    var onReady: ((source: String) -> Unit)? = null
+    /**
+     * Called (on the main thread) once every copy asked for is done, with
+     * the sources that got one: the preview then switches to them all at
+     * once (each switch reloads the picture, which shows as a flicker).
+     */
+    var onReady: ((sources: Set<String>) -> Unit)? = null
+
+    /** Copies made since [onReady] was last called. */
+    private val fresh = HashSet<String>()
 
     private const val SHORT_SIDE = 720
     private val main = Handler(Looper.getMainLooper())
@@ -122,10 +129,19 @@ object PreviewCopies {
             synchronized(this) {
                 running = null
                 runningPart = null
-                if (made != null) ready[next] = made else if (!stopped) skip.add(next)
+                if (made != null) {
+                    ready[next] = made
+                    fresh.add(next)
+                } else if (!stopped) {
+                    skip.add(next)
+                }
                 startNext(context)
+                if (running == null && waiting.isEmpty() && fresh.isNotEmpty()) {
+                    val done = HashSet(fresh)
+                    fresh.clear()
+                    main.post { onReady?.invoke(done) }
+                }
             }
-            if (made != null) main.post { onReady?.invoke(next) }
         }
     }
 

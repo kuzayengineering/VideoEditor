@@ -132,10 +132,12 @@ class AndroidMediaEngine implements MediaEngine {
     final base = await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/reversed');
     await dir.create(recursive: true);
+    // Sound clips: only the sound is reversed (its own file).
+    final soundOnly = clip.kind == ClipKind.audio;
     final key =
         '${clip.sourcePath.hashCode.toUnsigned(32).toRadixString(16)}_'
-        '${clip.sourceInUs}_${clip.sourceOutUs}';
-    final out = File('${dir.path}/$key.mp4');
+        '${clip.sourceInUs}_${clip.sourceOutUs}${soundOnly ? '_sound' : ''}';
+    final out = File('${dir.path}/$key.${soundOnly ? 'm4a' : 'mp4'}');
     lastReverseNote = null;
     if (!await out.exists()) {
       // Ask for progress while the phone works on it.
@@ -153,6 +155,7 @@ class AndroidMediaEngine implements MediaEngine {
           'inUs': clip.sourceInUs,
           'outUs': clip.sourceOutUs,
           'output': out.path,
+          'audioOnly': soundOnly,
         });
         lastReverseNote = await _channel.invokeMethod<String>('reverseNote');
       } on PlatformException catch (e) {
@@ -456,11 +459,12 @@ class AndroidMediaEngine implements MediaEngine {
         for (final t in project.audioTracks)
           [
             for (final a in t.clips)
-              if (a.isMedia && !a.reversed)
+              // (Reversed: its reversed copy, sound only, once made.)
+              if (a.isMedia && (!a.reversed || a.reverseReady))
                 {
                   ...PreviewSegment.of(a).toMap(),
                   'startUs': a.startUs,
-                  'hasVideo': a.media?.hasVideo ?? false,
+                  'hasVideo': !a.reversed && (a.media?.hasVideo ?? false),
                 },
           ],
       ],

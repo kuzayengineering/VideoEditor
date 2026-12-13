@@ -183,10 +183,10 @@ class LiveBlendPlayer(
         val ib = b.currentMediaItemIndex.coerceIn(0, maxOf(0, startsB.size - 1))
         val posA = (startsA.getOrElse(ia) { 0L }) + a.currentPosition * 1000
         snap = Snapshot(posA, System.nanoTime(), a.isPlaying, ia, ib)
-        hdrA = isHdr(a)
-        hdrB = isHdr(b)
-        fullA = a.videoFormat?.colorInfo?.colorRange == C.COLOR_RANGE_FULL
-        fullB = b.videoFormat?.colorInfo?.colorRange == C.COLOR_RANGE_FULL
+        hdrA = isHdr(a, hdrA)
+        hdrB = isHdr(b, hdrB)
+        a.videoFormat?.let { fullA = it.colorInfo?.colorRange == C.COLOR_RANGE_FULL }
+        b.videoFormat?.let { fullB = it.colorInfo?.colorRange == C.COLOR_RANGE_FULL }
         if ((hdrA || hdrB) && !hdrWanted) {
             hdrWanted = true
             gl.post { remakeWindow() }
@@ -202,8 +202,14 @@ class LiveBlendPlayer(
         }
     }
 
-    private fun isHdr(p: ExoPlayer): Boolean {
-        val t = p.videoFormat?.colorInfo?.colorTransfer
+    /**
+     * Whether [p]'s picture is HDR. Between clips the player briefly has no
+     * picture format; the last answer is kept then ([last]), or the picture
+     * would be drawn as SDR for a moment, which shows as HDR flickering.
+     */
+    private fun isHdr(p: ExoPlayer, last: Boolean): Boolean {
+        val format = p.videoFormat ?: return last
+        val t = format.colorInfo?.colorTransfer
         return t == C.COLOR_TRANSFER_HLG || t == C.COLOR_TRANSFER_ST2084
     }
 

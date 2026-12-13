@@ -94,9 +94,9 @@ class PreviewManager(private val context: Context) {
     private var sentBlends: BlendInput? = null
 
     init {
-        PreviewCopies.onReady = { source ->
-            val uses = sentSegments.any { it.source == source } ||
-                sentBlends?.layerB?.any { it.source == source } == true
+        PreviewCopies.onReady = { sources ->
+            val uses = sentSegments.any { it.source in sources } ||
+                sentBlends?.layerB?.any { it.source in sources } == true
             if (uses) refresh()
         }
     }

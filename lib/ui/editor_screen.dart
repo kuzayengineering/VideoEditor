@@ -1375,7 +1375,17 @@ class _EditorScreenState extends State<_Editor>
       ];
     }
     if (sel.clip.kind == ClipKind.audio) {
-      return common;
+      return [
+        ...common,
+        // Sound played backwards (made in the background, like video).
+        if (Platform.isAndroid)
+          EditorTool(
+            sel.clip.reversed ? 'Un-reverse' : 'Reverse',
+            Icons.settings_backup_restore,
+            stage: 2,
+            onTap: sel.clip.isMedia ? _toggleReverse : null,
+          ),
+      ];
     }
     return [
       ...common,

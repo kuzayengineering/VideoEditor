@@ -16,8 +16,9 @@ class ReverseJobs extends ChangeNotifier {
   Future<void> _queue = Future.value();
   bool _disposed = false;
 
+  // (A sound clip's copy is sound only: a different file from its video's.)
   static String keyOf(Clip c) =>
-      '${c.sourcePath}|${c.sourceInUs}|${c.sourceOutUs}';
+      '${c.sourcePath}|${c.sourceInUs}|${c.sourceOutUs}|${c.kind.name}';
 
   /// 0.0–1.0 while the copy for [c] is being made, otherwise null.
   double? progressFor(Clip c) {
