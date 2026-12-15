@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../effects/parts_model.dart';
 import '../model/project.dart';
 import 'editor_controller.dart';
+import 'body_sheets.dart';
 import 'tool_panel.dart';
 
 const _colors = <int>[
@@ -204,6 +205,17 @@ class _RecolorPanelState extends State<_RecolorPanel> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            RemoveEffectButton(
+              label: 'Remove recolor',
+              onPressed: clip.partColors == null
+                  ? null
+                  : () => c.apply(
+                      c.project.updateClip(
+                        widget.clipId,
+                        (x) => x.copyWith(clearPartColors: true),
+                      ),
+                    ),
+            ),
             row('Hair', p.hair, (v) => p.copyWith(hair: v), named: _hairColors),
             row(
               'Hair (fashion colors)',

@@ -1035,8 +1035,14 @@ class _EditorScreenState extends State<_Editor>
     context: context,
     builder: (context) => AlertDialog(
       title: Text(title),
-      content: SingleChildScrollView(child: Text(text)),
+      content: SingleChildScrollView(child: SelectableText(text)),
       actions: [
+        // (To send the exact message on.)
+        TextButton(
+          onPressed: () =>
+              Clipboard.setData(ClipboardData(text: '$title\n$text')),
+          child: const Text('Copy'),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('OK'),

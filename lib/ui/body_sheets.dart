@@ -59,6 +59,17 @@ Future<void> showEyeColorSheet(BuildContext context, EditorController c) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              RemoveEffectButton(
+                label: 'Remove eye color',
+                onPressed: clip.eyeColor == null
+                    ? null
+                    : () => c.apply(
+                        c.project.updateClip(
+                          id,
+                          (x) => x.copyWith(clearEyeColor: true),
+                        ),
+                      ),
+              ),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -185,6 +196,17 @@ Future<void> showOutfitSheet(BuildContext context, EditorController c) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              RemoveEffectButton(
+                label: 'Remove outfit',
+                onPressed: clip.outfit == null
+                    ? null
+                    : () => c.apply(
+                        c.project.updateClip(
+                          id,
+                          (x) => x.copyWith(clearOutfit: true),
+                        ),
+                      ),
+              ),
               colors('Shirt', o.shirt, (v) => o.copyWith(shirt: v)),
               if (o.shirt != 0)
                 Padding(
@@ -403,6 +425,31 @@ class _Swatch extends StatelessWidget {
         ),
         child: child,
       ),
+    ),
+  );
+}
+
+/// "Remove eye color" (etc.): turns the effect fully off for this clip, so
+/// the preview no longer runs it at all.
+class RemoveEffectButton extends StatelessWidget {
+  const RemoveEffectButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+
+  /// Null when the clip doesn't have the effect.
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: OutlinedButton.icon(
+      icon: const Icon(Icons.restart_alt, size: 18),
+      label: Text(label),
+      onPressed: onPressed,
     ),
   );
 }

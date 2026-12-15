@@ -1123,7 +1123,9 @@ class Clip {
     PartColors? partColors,
     bool clearPartColors = false,
     EyeColor? eyeColor,
+    bool clearEyeColor = false,
     Outfit? outfit,
+    bool clearOutfit = false,
     ReverseProxy? reverseProxy,
     bool clearReverseProxy = false,
     double? volume,
@@ -1167,8 +1169,8 @@ class Clip {
       reversed: reversed ?? this.reversed,
       cutout: cutout ?? this.cutout,
       partColors: clearPartColors ? null : (partColors ?? this.partColors),
-      eyeColor: eyeColor ?? this.eyeColor,
-      outfit: outfit ?? this.outfit,
+      eyeColor: clearEyeColor ? null : (eyeColor ?? this.eyeColor),
+      outfit: clearOutfit ? null : (outfit ?? this.outfit),
       reverseProxy: clearReverseProxy
           ? null
           : (reverseProxy ?? this.reverseProxy),
