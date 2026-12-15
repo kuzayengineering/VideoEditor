@@ -6,12 +6,26 @@ import 'package:flutter/material.dart';
 /// working. Tools from later stages are shown dimmed so the layout can be
 /// judged now; tapping them explains when they arrive.
 class EditorTool {
-  const EditorTool(this.label, this.icon, {required this.stage, this.onTap});
+  const EditorTool(
+    this.label,
+    this.icon, {
+    required this.stage,
+    this.onTap,
+    this.active = false,
+  });
 
   final String label;
   final IconData icon;
   final int stage;
   final VoidCallback? onTap;
+
+  /// True when this tool's effect is switched on for the selected clip;
+  /// the button is then tinted so it is easy to spot.
+  final bool active;
+
+  EditorTool withActive(bool value) => value == active
+      ? this
+      : EditorTool(label, icon, stage: stage, onTap: onTap, active: value);
 
   bool get available => onTap != null;
 }
@@ -40,12 +54,14 @@ class ToolBar extends StatelessWidget {
         separatorBuilder: (_, _) => const SizedBox(width: 2),
         itemBuilder: (context, i) {
           final tool = tools[i];
-          final color = tool.available
-              ? scheme.onSurface
-              : scheme.onSurface.withValues(alpha: 0.38);
+          final color = !tool.available
+              ? scheme.onSurface.withValues(alpha: 0.38)
+              : tool.active
+              ? scheme.primary
+              : scheme.onSurface;
           return Tooltip(
             message: tool.available
-                ? tool.label
+                ? (tool.active ? '${tool.label} (on)' : tool.label)
                 : '${tool.label} — arrives in Stage ${tool.stage}',
             child: InkWell(
               borderRadius: BorderRadius.circular(12),
@@ -63,8 +79,17 @@ class ToolBar extends StatelessWidget {
                         ),
                       );
                   },
-              child: SizedBox(
+              child: Ink(
                 width: 68,
+                decoration: tool.active
+                    ? BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.5),
+                        ),
+                      )
+                    : null,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [

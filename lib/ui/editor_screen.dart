@@ -1120,7 +1120,43 @@ class _EditorScreenState extends State<_Editor>
     return 'main';
   }
 
+  /// The tool buttons, with those whose effect is on for the selected
+  /// clip highlighted.
   List<EditorTool> _tools() {
+    final tools = _toolList();
+    final sel = c.selected;
+    if (sel == null) return tools;
+    final x = sel.clip;
+    final fx = x.activeAudioFx;
+    bool on(String label) => switch (label) {
+      'Volume' => (x.volume - 1).abs() > 0.005,
+      'Fade' => x.fadeInUs > 0 || x.fadeOutUs > 0,
+      'Speed' => (x.speed - 1).abs() > 0.005,
+      'Pitch' => fx != null && fx.pitch != 0,
+      'Equalizer' => fx != null && fx.hasEq,
+      'Reverb' => fx != null && fx.reverb != null && fx.reverbAmount > 0.001,
+      'Delay' => fx != null && fx.delayMs != null && fx.delayAmount > 0.001,
+      'Noise' => fx != null && fx.noise != null && fx.noiseAmount > 0.001,
+      'Rotate' => x.rotation % 4 != 0 || (x.pip?.angle ?? 0) != 0,
+      'Mirror' => x.flipH || x.flipV,
+      'Crop' => !x.crop.isFull,
+      'Fit frame' => x.fills,
+      'Un-reverse' => x.reversed,
+      'Opacity' => x.opacity < 0.999,
+      'Blend' => (x.pip?.blend ?? PipBlend.normal) != PipBlend.normal,
+      'Cutout' => x.cutout || (x.pip?.cutout ?? false),
+      'Recolor' => x.partColors?.isActive ?? false,
+      'Eye color' => x.eyeColor?.isActive ?? false,
+      'Outfit' => x.outfit?.isActive ?? false,
+      'Filter' => x.gradeParams != null,
+      'Transition' => x.transition != null,
+      'Markers & beats' => x.markers.isNotEmpty,
+      _ => false,
+    };
+    return [for (final t in tools) t.withActive(on(t.label))];
+  }
+
+  List<EditorTool> _toolList() {
     final sel = c.selected;
     final split = EditorTool(
       'Split',
