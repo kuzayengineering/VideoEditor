@@ -151,8 +151,8 @@ class EyeColorEffect(
         private val brighten: Float,
         private val everyUs: Long,
         private val hdr: Boolean,
-    ) : ByteBufferGlEffect.Processor<List<Eye>> {
-        private var lastFuture: ListenableFuture<List<Eye>>? = null
+    ) : ByteBufferGlEffect.Processor<Found> {
+        private var lastFuture: ListenableFuture<Found>? = null
         private var lastAskedUs = 0L
         private val executor: ListeningExecutorService =
             MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
@@ -174,7 +174,7 @@ class EyeColorEffect(
 
         override fun getScaledRegion(presentationTimeUs: Long) = GlRect(inW, inH)
 
-        override fun processImage(image: ByteBufferGlEffect.Image, presentationTimeUs: Long): ListenableFuture<List<Eye>> {
+        override fun processImage(image: ByteBufferGlEffect.Image, presentationTimeUs: Long): ListenableFuture<Found> {
             // Reuse the latest answer for frames close to it.
             val near = lastFuture
             if (near != null && Math.abs(presentationTimeUs - lastAskedUs) < everyUs) return near
@@ -183,15 +183,15 @@ class EyeColorEffect(
             image.pixelBuffer.rewind()
             image.pixelBuffer.get(px)
             val job = EffectStatus.start("Eye color")
-            val f = executor.submit<List<Eye>> {
+            val f = executor.submit<Found> {
                 try {
-                    if (broken) emptyList() else find(px, image.width, image.height, presentationTimeUs)
+                    if (broken) Found.NONE else find(px, image.width, image.height, presentationTimeUs)
                 } catch (t: Throwable) {
                     // Leave the picture as it is (and say why) rather than
                     // stopping the video.
                     broken = true
                     EffectStatus.fail("Eye color", t)
-                    emptyList()
+                    Found.NONE
                 } finally {
                     EffectStatus.end(job)
                 }
@@ -200,7 +200,7 @@ class EyeColorEffect(
             return f
         }
 
-        private fun find(px: ByteArray, w: Int, h: Int, timeUs: Long): List<Eye> {
+        private fun find(px: ByteArray, w: Int, h: Int, timeUs: Long): Found {
             val fl = landmarker ?: FaceLandmarker.createFromOptions(
                 context,
                 FaceLandmarker.FaceLandmarkerOptions.builder()
@@ -236,21 +236,41 @@ class EyeColorEffect(
                     eyes += Eye(c[0], c[1], r, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, ux, uy, hw, hh)
                 }
             }
-            // Steadier: blend with the last frame's eyes when close in time.
-            val steady = lastUs != Long.MIN_VALUE && Math.abs(timeUs - lastUs) < 100_000 &&
-                last.size == eyes.size
-            val out = if (!steady) eyes else eyes.zip(last) { n, o ->
-                fun m(x: Float, y: Float) = 0.6f * x + 0.4f * y
+            // Steadier: when the eye has barely moved (small wobbles in the
+            // face finder), blend with the last answer. When it is really
+            // moving, follow it at once so the effect doesn't trail behind.
+            val dt = timeUs - lastUs
+            val close = lastUs != Long.MIN_VALUE && dt > 0 && dt < 150_000 && last.size == eyes.size
+            val speed = FloatArray(eyes.size * 2)
+            val out = if (!close) eyes else eyes.mapIndexed { i, n ->
+                val o = last[i]
+                val moved = sqrt((n.cx - o.cx) * (n.cx - o.cx) + (n.cy - o.cy) * (n.cy - o.cy))
+                // Same eye (not a swap between two faces): note how fast it moves.
+                if (moved < 2 * n.hw) {
+                    speed[i * 2] = (n.cx - o.cx) / dt
+                    speed[i * 2 + 1] = (n.cy - o.cy) / dt
+                }
+                val keepOld = 0.4f * (1f - (moved / (0.25f * n.hw)).coerceIn(0f, 1f))
+                fun m(x: Float, y: Float) = (1 - keepOld) * x + keepOld * y
                 Eye(m(n.cx, o.cx), m(n.cy, o.cy), m(n.r, o.r), m(n.ex, o.ex), m(n.ey, o.ey),
                     n.ux, n.uy, m(n.hw, o.hw), m(n.hh, o.hh))
             }
-            last = out
+            last = eyes
             lastUs = timeUs
-            return out
+            return Found(out, timeUs, speed)
         }
 
-        override fun finishProcessingAndBlend(outputFrame: GlTextureInfo, presentationTimeUs: Long, result: List<Eye>) {
-            if (result.isEmpty()) return
+        override fun finishProcessingAndBlend(outputFrame: GlTextureInfo, presentationTimeUs: Long, found: Found) {
+            if (found.eyes.isEmpty()) return
+            // Frames between two face readings (the preview): move the eyes
+            // on the way they were going, so the effect keeps up with a
+            // moving face. Exports read every frame, so nothing moves there.
+            val ahead = (presentationTimeUs - found.timeUs).coerceIn(0L, everyUs).toFloat()
+            val result = if (ahead <= 0f) found.eyes else found.eyes.mapIndexed { i, e ->
+                val dx = found.speed[i * 2] * ahead
+                val dy = found.speed[i * 2 + 1] * ahead
+                Eye(e.cx + dx, e.cy + dy, e.r, e.ex + dx, e.ey + dy, e.ux, e.uy, e.hw, e.hh)
+            }
             try {
                 val p = program ?: program(EYE_FRAGMENT).also { program = it }
                 val src = copy.of(outputFrame)
@@ -292,6 +312,13 @@ class EyeColorEffect(
     }
 
     private data class Quad(val centre: Int, val ring: IntArray, val corners: IntArray, val lids: IntArray)
+
+    /** The eyes found in one frame, when, and how fast each was moving (per µs). */
+    private class Found(val eyes: List<Eye>, val timeUs: Long, val speed: FloatArray) {
+        companion object {
+            val NONE = Found(emptyList(), 0L, FloatArray(0))
+        }
+    }
 
     private companion object {
         fun dist(a: FloatArray, b: FloatArray): Float {

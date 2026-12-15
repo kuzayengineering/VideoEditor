@@ -324,7 +324,10 @@ object CompositionFactory {
         if (ctx2 != null && (s.eyeColor != 0 || s.eyeBright > 0f) && s.faceModel != null &&
             java.io.File(s.faceModel).isFile
         ) {
-            video += EyeColorEffect(ctx2, s.faceModel, s.eyeColor, s.eyeStrength, s.eyeBright, everyUs)
+            // Exports read the eyes on every frame, so the effect sits
+            // exactly on them even when the face moves quickly.
+            val eyeEveryUs = if (withGain) 0L else everyUs
+            video += EyeColorEffect(ctx2, s.faceModel, s.eyeColor, s.eyeStrength, s.eyeBright, eyeEveryUs)
         }
         val outfit = s.outfit
         if (ctx2 != null && outfit != null && s.poseModel != null && s.partsModel != null &&
