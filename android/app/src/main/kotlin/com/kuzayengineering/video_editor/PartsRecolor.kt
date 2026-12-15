@@ -180,7 +180,12 @@ class PartsRecolor(
                 val lStar = if (y > 0.008856f) 116f * Math.cbrt(y.toDouble()).toFloat() - 16f else 903.3f * y
                 for (k in 0 until 3) {
                     var m = parts[k]
-                    if (steady) m = 0.65f * m + 0.35f * previous[i * 3 + k]
+                    // Smooth small wobbles only; follow real movement at once.
+                    if (steady) {
+                        val o = previous[i * 3 + k]
+                        val keep = 0.35f * (1f - (Math.abs(m - o) / 0.3f).coerceIn(0f, 1f))
+                        m = (1f - keep) * m + keep * o
+                    }
                     previous[i * 3 + k] = m
                     out[i * 3 + k] = (m * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
                     if (m > 0.5f) {

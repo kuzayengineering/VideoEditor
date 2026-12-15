@@ -99,7 +99,12 @@ object PersonCutout {
             val out = ByteArray(SIZE * SIZE)
             for (i in 0 until SIZE * SIZE) {
                 var m = output.getFloat().coerceIn(0f, 1f)
-                if (steady) m = 0.65f * m + 0.35f * previous[i]
+                // Smooth only small wobbles at the edges; where the person
+                // really moved, show where they are now (no trailing ghost).
+                if (steady) {
+                    val keep = 0.35f * (1f - (Math.abs(m - previous[i]) / 0.3f).coerceIn(0f, 1f))
+                    m = (1f - keep) * m + keep * previous[i]
+                }
                 previous[i] = m
                 out[i] = (m * 255f + 0.5f).toInt().toByte()
             }

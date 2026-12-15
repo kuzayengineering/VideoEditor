@@ -312,8 +312,9 @@ object CompositionFactory {
         val ctx2 = context
         // The people-finding models take longer than a frame lasts: the
         // preview finds people about 10 times a second (each answer used
-        // for the frames until the next), exports about 30 times.
-        val everyUs = if (withGain) 33_000L else 100_000L
+        // for the frames until the next, moved along with the motion);
+        // exports read every frame so effects sit exactly on the person.
+        val everyUs = if (withGain) 0L else 100_000L
         // Hair / skin / clothes colours (before the cutout, which goes last).
         val parts = s.recolor
         if (parts != null && s.partsModel != null && java.io.File(s.partsModel).isFile) {
@@ -324,10 +325,7 @@ object CompositionFactory {
         if (ctx2 != null && (s.eyeColor != 0 || s.eyeBright > 0f) && s.faceModel != null &&
             java.io.File(s.faceModel).isFile
         ) {
-            // Exports read the eyes on every frame, so the effect sits
-            // exactly on them even when the face moves quickly.
-            val eyeEveryUs = if (withGain) 0L else everyUs
-            video += EyeColorEffect(ctx2, s.faceModel, s.eyeColor, s.eyeStrength, s.eyeBright, eyeEveryUs)
+            video += EyeColorEffect(ctx2, s.faceModel, s.eyeColor, s.eyeStrength, s.eyeBright, everyUs)
         }
         val outfit = s.outfit
         if (ctx2 != null && outfit != null && s.poseModel != null && s.partsModel != null &&

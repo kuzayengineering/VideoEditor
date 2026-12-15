@@ -396,7 +396,14 @@ class OutfitEffect(
 
     /** Where the joints are (18 points as x, y pairs; far away if unseen),
      * the body's scale, and where bare skin is (256 × 256). */
-    private class Body(val points: FloatArray, val scale: Float, val skin: ByteArray)
+    private class Body(
+        val points: FloatArray,
+        val scale: Float,
+        val skin: ByteArray,
+        /** When the body was found, and how fast each joint moved (per µs). */
+        val timeUs: Long = 0L,
+        val speed: FloatArray = FloatArray(36),
+    )
 
     private class Processor(private val e: OutfitEffect, private val hdr: Boolean) :
         ByteBufferGlEffect.Processor<Body> {
@@ -485,19 +492,37 @@ class OutfitEffect(
                 pt(23), pt(24), pt(25), pt(26), pt(27), pt(28),
                 pt(29), pt(30), pt(31), pt(32),
             )
-            var points = FloatArray(36) { list[it / 2][it % 2] }
-            val prev = lastPoints
-            if (prev != null && lastUs != Long.MIN_VALUE && Math.abs(timeUs - lastUs) < 100_000) {
-                points = FloatArray(36) { i ->
-                    if (points[i] < -5f || prev[i] < -5f) points[i] else 0.6f * points[i] + 0.4f * prev[i]
-                }
-            }
-            lastPoints = points
-            lastUs = timeUs
+            val raw = FloatArray(36) { list[it / 2][it % 2] }
             val sx = (lm[11].x() - lm[12].x()) * aspect
             val sy = lm[11].y() - lm[12].y()
             val scale = max(sqrt(sx * sx + sy * sy), 0.02f)
-            return Body(points, scale, skin(px, w, h))
+            // Smooth small wobbles of each joint, but follow real movement
+            // at once so the outfit doesn't trail behind the body; note how
+            // fast each joint moves (for preview frames between readings).
+            val points = raw.copyOf()
+            val speed = FloatArray(36)
+            val prev = lastPoints
+            val dt = timeUs - lastUs
+            if (prev != null && lastUs != Long.MIN_VALUE && dt > 0 && dt < 150_000) {
+                for (j in 0 until 18) {
+                    val x = 2 * j
+                    val y = x + 1
+                    if (raw[x] < -5f || prev[x] < -5f) continue
+                    val dx = raw[x] - prev[x]
+                    val dy = raw[y] - prev[y]
+                    val moved = sqrt(dx * dx + dy * dy)
+                    if (moved < scale) {
+                        speed[x] = dx / dt
+                        speed[y] = dy / dt
+                    }
+                    val keep = 0.4f * (1f - (moved / (0.08f * scale)).coerceIn(0f, 1f))
+                    points[x] = (1 - keep) * raw[x] + keep * prev[x]
+                    points[y] = (1 - keep) * raw[y] + keep * prev[y]
+                }
+            }
+            lastPoints = raw
+            lastUs = timeUs
+            return Body(points, scale, skin(px, w, h), timeUs, speed)
         }
 
         /** Where bare skin of the body is (not the face), 256 × 256, top row first. */
@@ -536,8 +561,19 @@ class OutfitEffect(
             return out
         }
 
-        override fun finishProcessingAndBlend(outputFrame: GlTextureInfo, presentationTimeUs: Long, result: Body) {
-            if (result === none) return
+        override fun finishProcessingAndBlend(outputFrame: GlTextureInfo, presentationTimeUs: Long, found: Body) {
+            if (found === none) return
+            // Frames between two readings (the preview): move the joints on
+            // the way they were going so the outfit keeps up.
+            val ahead = (presentationTimeUs - found.timeUs).coerceIn(0L, e.everyUs).toFloat()
+            val result = if (ahead <= 0f) found else Body(
+                FloatArray(36) { i ->
+                    val v = found.points[i]
+                    if (v < -5f) v else v + found.speed[i] * ahead
+                },
+                found.scale,
+                found.skin,
+            )
             try {
                 val p = program ?: program(OUTFIT_FRAGMENT).also { program = it }
                 if (skinTex == 0) {
