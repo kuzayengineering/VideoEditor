@@ -5,7 +5,19 @@ import 'package:video_editor/main.dart';
 import 'package:video_editor/model/demo.dart';
 import 'package:video_editor/model/timecode.dart';
 import 'package:video_editor/ui/editor_controller.dart';
+import 'package:video_editor/ui/editor_screen.dart';
 import 'package:video_editor/ui/preview_view.dart';
+
+/// Opens the editor on the placeholder demo project (no real videos).
+Future<void> _openDemo(WidgetTester tester) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+      home: EditorScreen(project: buildDemoProject('d'), autosave: false),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
 
 void main() {
   testWidgets('the video keeps its size while the keyboard is up', (
@@ -15,9 +27,7 @@ void main() {
     tester.view.devicePixelRatio = 2.625;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(const VideoEditorApp());
-    await tester.tap(find.text('Try the demo project'));
-    await tester.pumpAndSettle();
+    await _openDemo(tester);
     await tester.tap(find.text('Text').first);
     await tester.pumpAndSettle();
     final before = tester.getSize(find.byType(PreviewView));
@@ -42,9 +52,7 @@ void main() {
     tester.view.devicePixelRatio = 2.6;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(const VideoEditorApp());
-    await tester.tap(find.text('Try the demo project'));
-    await tester.pumpAndSettle();
+    await _openDemo(tester);
     await tester.tap(find.text('Text').first);
     await tester.pumpAndSettle();
 
@@ -61,16 +69,16 @@ void main() {
     expect(find.text('Hello'), findsWidgets);
   });
 
-  testWidgets('home opens the demo project and Split works', (tester) async {
+  testWidgets('home has no demo; the editor\'s Split works', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.6;
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(const VideoEditorApp());
     expect(find.text('New project'), findsOneWidget);
+    expect(find.text('Try the demo project'), findsNothing);
 
-    await tester.tap(find.text('Try the demo project'));
-    await tester.pumpAndSettle();
+    await _openDemo(tester);
     expect(find.text('Demo project'), findsOneWidget);
     expect(find.text('Export'), findsOneWidget);
 

@@ -7,7 +7,6 @@ import '../app_settings.dart';
 import '../app_services.dart';
 import '../data/project_files.dart';
 import '../data/project_store.dart';
-import '../model/demo.dart';
 import '../model/project.dart';
 import '../model/timecode.dart';
 import 'editor_screen.dart';
@@ -348,16 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     const SizedBox(height: 20),
                   ],
-                  _BigAction(
-                    icon: Icons.play_circle_outline,
-                    title: 'Try the demo project',
-                    subtitle:
-                        'Placeholder clips to practise split, trim, '
-                        'copy and undo',
-                    onTap: () =>
-                        _open(buildDemoProject(_newId()), autosave: false),
-                  ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 8),
                   Text(
                     'Version $appVersion',
                     style: theme.textTheme.bodySmall?.copyWith(color: muted),
