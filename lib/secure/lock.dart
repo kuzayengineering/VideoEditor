@@ -50,7 +50,9 @@ class SecureLock with WidgetsBindingObserver {
     nav
         .push(
           PageRouteBuilder<void>(
-            opaque: true,
+            // Covers everything, but leaves the editor's video preview in
+            // place (see KeepBehindRoute).
+            opaque: false,
             transitionDuration: Duration.zero,
             reverseTransitionDuration: Duration.zero,
             pageBuilder: (_, _, _) => _LockScreen(vault: vault),

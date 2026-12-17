@@ -5,6 +5,7 @@ import '../app_settings.dart';
 import '../engine/media_engine.dart';
 import '../model/folder_tree.dart';
 import '../model/timecode.dart';
+import 'keep_behind_route.dart';
 
 const _channel = MethodChannel('ve/engine');
 
@@ -14,9 +15,9 @@ const _channel = MethodChannel('ve/engine');
 /// Add. It opens in the folder last added from. Read from the phone's media
 /// list only.
 Future<List<PickedMedia>> browseVideos(BuildContext context) async {
-  final picked = await Navigator.of(context).push<List<PickedMedia>>(
-    MaterialPageRoute(builder: (_) => const _Browser()),
-  );
+  final picked = await Navigator.of(
+    context,
+  ).push<List<PickedMedia>>(KeepBehindRoute(builder: (_) => const _Browser()));
   return picked ?? const [];
 }
 

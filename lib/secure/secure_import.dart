@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../engine/media_engine.dart';
 import 'library_screen.dart';
 import 'vault.dart';
+import '../ui/keep_behind_route.dart';
 
 /// Shows a "please wait" box with a changing message while [work] runs.
 Future<T> withProgress<T>(
@@ -242,7 +243,7 @@ Future<List<PickedMedia>> pickSecureMedia(
   if (from == 'library') {
     items =
         await Navigator.of(context).push<List<VaultItem>>(
-          MaterialPageRoute(
+          KeepBehindRoute(
             builder: (_) => SecureLibraryScreen(
               vault: vault,
               engine: engine,

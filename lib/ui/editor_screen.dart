@@ -42,6 +42,7 @@ import 'tool_panel.dart';
 import 'tools.dart';
 import 'transition_sheet.dart';
 import 'voiceover_sheet.dart';
+import 'keep_behind_route.dart';
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key, required this.project, this.autosave = true});
@@ -303,7 +304,7 @@ class _EditorScreenState extends State<_Editor>
   Future<void> _reorder(int clipId) async {
     c.pause();
     final order = await Navigator.of(context).push<List<int>>(
-      MaterialPageRoute(
+      KeepBehindRoute(
         builder: (_) => ReorderScreen(
           project: c.project,
           thumbnails: _thumbs,
@@ -345,7 +346,7 @@ class _EditorScreenState extends State<_Editor>
     } catch (_) {}
     if (!mounted) return;
     final rect = await Navigator.of(context).push<CropRect>(
-      MaterialPageRoute(
+      KeepBehindRoute(
         fullscreenDialog: true,
         builder: (_) =>
             CropScreen(clip: clip, frame: frame, canvas: c.project.canvas),
@@ -1025,7 +1026,7 @@ class _EditorScreenState extends State<_Editor>
   }
 
   Future<void> _showProgress(ExportJob job) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
+    KeepBehindRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ExportProgressScreen(job: job),
     ),
