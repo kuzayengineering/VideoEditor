@@ -98,6 +98,7 @@ class ProjectFiles {
   Future<void> sweep(
     List<Project> all, {
     Duration recent = const Duration(hours: 1),
+    Set<String> keep = const {},
   }) async {
     final support = (await _support()).path;
     final cache = (await _cache()).path;
@@ -110,7 +111,7 @@ class ProjectFiles {
       }
     }
 
-    final used = {for (final p in all) ...ownFilesOf(p, support)};
+    final used = {for (final p in all) ...ownFilesOf(p, support), ...keep};
     for (final dir in ['reversed', 'voiceovers']) {
       final d = Directory('$support/$dir');
       if (!await d.exists()) continue;

@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../model/export_settings.dart';
 import '../../model/project.dart';
+import '../../secure/external_screen.dart';
 import '../media_engine.dart';
 
 const _channel = MethodChannel('ve/engine');
@@ -23,7 +24,11 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Future<List<PickedMedia>> pickVideos() async {
-    final list = await _channel.invokeListMethod<Map>('pickVideos') ?? const [];
+    final list =
+        await ExternalScreen.run(
+          () => _channel.invokeListMethod<Map>('pickVideos'),
+        ) ??
+        const [];
     return [
       for (final m in list)
         PickedMedia(m['source'] as String, m['name'] as String),
@@ -40,7 +45,11 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Future<List<PickedMedia>> pickAudio() async {
-    final list = await _channel.invokeListMethod<Map>('pickAudio') ?? const [];
+    final list =
+        await ExternalScreen.run(
+          () => _channel.invokeListMethod<Map>('pickAudio'),
+        ) ??
+        const [];
     return [
       for (final m in list)
         PickedMedia(m['source'] as String, m['name'] as String),
@@ -170,7 +179,7 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Future<String?> pickOutputFolder() =>
-      _channel.invokeMethod<String>('pickFolder');
+      ExternalScreen.run(() => _channel.invokeMethod<String>('pickFolder'));
 
   @override
   Future<void> deleteThumbnails(Set<String> sources) =>
@@ -305,7 +314,7 @@ class AndroidMediaEngine implements MediaEngine {
 
   @override
   Future<String?> pickSearchFolder() =>
-      _channel.invokeMethod<String>('pickFolder');
+      ExternalScreen.run(() => _channel.invokeMethod<String>('pickFolder'));
 
   @override
   Future<List<PickedMedia>> mediaFilesIn(String folder) async {

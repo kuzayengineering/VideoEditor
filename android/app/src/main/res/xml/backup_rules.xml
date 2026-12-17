@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Secure projects never leave the phone (Android 10 and 11). -->
+<full-backup-content>
+    <exclude domain="file" path="vault/" />
+    <exclude domain="file" path="secure-work/" />
+</full-backup-content>

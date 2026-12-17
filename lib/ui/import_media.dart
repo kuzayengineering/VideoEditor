@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../engine/android/android_engine.dart';
 import '../engine/media_engine.dart';
 import '../model/project.dart';
+import '../secure/secure_import.dart';
+import '../secure/vault.dart';
 import 'video_browser.dart';
 
 /// Lets the user pick videos, reads each one, and returns them as clips.
@@ -13,9 +15,14 @@ Future<List<Clip>> pickAndReadVideos(
   BuildContext context,
   MediaEngine engine,
 ) async {
+  // In a secure project: from the secure library, or encrypted into it.
+  final secure = SecureVault.instance;
+  final inSecure = secure != null && secure.openProjectId != null;
   final List<PickedMedia> picked;
   try {
-    picked = await engine.pickVideos();
+    picked = inSecure
+        ? await pickSecureMedia(context, secure, engine, audio: false)
+        : await engine.pickVideos();
   } catch (e) {
     if (context.mounted) {
       _showError(context, 'Could not open the video picker.\n\n$e');
@@ -69,7 +76,7 @@ Future<List<Clip>> pickAndReadVideos(
         throw Exception('it has no picture (use "Music" to add sound files)');
       }
       // The photo picker hides real names ("PXL_…"); look it up.
-      final real = await engine.realFileName(p.source);
+      final real = inSecure ? null : await engine.realFileName(p.source);
       final name = niceFileName(real ?? p.displayName);
       // A streaming-format download gets an editing copy, so the preview
       // can jump to any frame.
@@ -145,8 +152,10 @@ Future<List<Clip>> pickAndReadAudio(
 ) async {
   // From a video: the gallery picker (with pictures and lengths). From a
   // file: the file browser (music, sound effects, any video file).
+  final secure = SecureVault.instance;
+  final inSecure = secure != null && secure.openProjectId != null;
   var fromVideo = false;
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid && !inSecure) {
     final choice = await showModalBottomSheet<bool>(
       context: context,
       builder: (context) => SafeArea(
@@ -174,7 +183,11 @@ Future<List<Clip>> pickAndReadAudio(
   }
   final List<PickedMedia> picked;
   try {
-    picked = fromVideo ? await browseVideos(context) : await engine.pickAudio();
+    picked = inSecure
+        ? await pickSecureMedia(context, secure, engine, audio: true)
+        : fromVideo
+        ? await browseVideos(context)
+        : await engine.pickAudio();
   } catch (e) {
     if (context.mounted) {
       _showError(context, 'Could not open the file picker.\n\n$e');

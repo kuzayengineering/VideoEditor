@@ -14,6 +14,7 @@ import 'editor_screen.dart';
 import 'settings_screen.dart';
 import 'windows_updates.dart';
 import 'import_media.dart';
+import '../secure/vault.dart';
 
 /// Version label baked in by the automatic build (see
 /// .github/workflows/build.yml). Shows "dev" for local builds.
@@ -94,8 +95,11 @@ class _HomeScreenState extends State<HomeScreen> {
     // No project is open here: clear out files nothing uses any more.
     if (_services.store != null && _services.engine.supportsMedia) {
       try {
-        await ProjectFiles(_services.engine)
-            .sweep([for (final d in drafts) d.project, ?justClosed]);
+        await ProjectFiles(_services.engine).sweep(
+          [for (final d in drafts) d.project, ?justClosed],
+          // A secure project's files not yet tidied (encrypted).
+          keep: SecureVault.instance?.leftoverFiles() ?? const {},
+        );
       } catch (_) {}
     }
   }

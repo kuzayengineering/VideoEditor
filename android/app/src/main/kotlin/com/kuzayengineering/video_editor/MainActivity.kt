@@ -44,6 +44,11 @@ class MainActivity : FlutterActivity() {
     private val afterVideoAccess = mutableListOf<() -> Unit>()
     private var askedVideoAccess = false
     private var pendingFolder: MethodChannel.Result? = null
+    private var pendingDelete: MethodChannel.Result? = null
+    private var pendingDeleteCount = 0
+
+    /** Secure projects: encrypting and decrypting, one file at a time. */
+    private val vaultWork = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -364,6 +369,76 @@ class MainActivity : FlutterActivity() {
                     result.error("export", e.message ?: e.toString(), null)
                 }
             }
+            "vaultDeriveKey" -> {
+                val pass = call.argument<String>("passcode")!!
+                val salt = call.argument<ByteArray>("salt")!!
+                val rounds = call.argument<Int>("rounds")!!
+                background(result) { Vault.deriveKey(pass, salt, rounds) }
+            }
+            "vaultRandom" -> result.success(Vault.randomBytes(call.argument<Int>("size") ?: 32))
+            "vaultSeal" -> {
+                val key = call.argument<ByteArray>("key")!!
+                val data = call.argument<ByteArray>("data")!!
+                background(result) { Vault.seal(key, data) }
+            }
+            "vaultOpen" -> {
+                val key = call.argument<ByteArray>("key")!!
+                val data = call.argument<ByteArray>("data")!!
+                vaultWork.execute {
+                    try {
+                        val plain = Vault.open(key, data)
+                        main.post { result.success(plain) }
+                    } catch (e: Vault.WrongKey) {
+                        main.post { result.error("wrongKey", e.message, null) }
+                    } catch (e: Throwable) {
+                        main.post { result.error("engine", e.message ?: e.toString(), null) }
+                    }
+                }
+            }
+            "vaultEncryptFile" -> {
+                val key = call.argument<ByteArray>("key")!!
+                val source = call.argument<String>("source")!!
+                val output = call.argument<String>("output")!!
+                background(result, vaultWork) {
+                    WorkService.keepAlive(applicationContext, "Encrypting for a secure project", { Vault.progress }) {
+                        VaultFiles.encrypt(applicationContext, key, source, output)
+                    }
+                }
+            }
+            "vaultDecryptFile" -> {
+                val key = call.argument<ByteArray>("key")!!
+                val input = call.argument<String>("input")!!
+                val output = call.argument<String>("output")!!
+                background(result, vaultWork) {
+                    WorkService.keepAlive(applicationContext, "Opening a secure project", { Vault.progress }) {
+                        VaultFiles.decrypt(key, input, output)
+                    }
+                    null
+                }
+            }
+            "vaultSaveToPhone" -> {
+                val key = call.argument<ByteArray>("key")!!
+                val input = call.argument<String>("input")!!
+                val name = call.argument<String>("name")!!
+                val audio = call.argument<Boolean>("audio") ?: false
+                background(result, vaultWork) {
+                    WorkService.keepAlive(applicationContext, "Saving a copy to the phone", { Vault.progress }) {
+                        VaultFiles.saveToPhone(applicationContext, key, input, name, audio)
+                    }
+                }
+            }
+            "vaultProgress" -> result.success(Vault.progress)
+            "canDeleteOriginal" -> {
+                val source = call.argument<String>("source")!!
+                result.success(VaultFiles.libraryItem(source) != null)
+            }
+            "deleteOriginals" -> deleteOriginals(call.argument<List<String>>("sources") ?: emptyList(), result)
+            "secureWindow" -> {
+                // No screenshots, and a blank picture in the recent-apps list.
+                val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                if (call.argument<Boolean>("on") == true) window.addFlags(flag) else window.clearFlags(flag)
+                result.success(null)
+            }
             "exportStatus" -> result.success(ExportManager.status())
             "cancelExport" -> { ExportManager.cancel(); result.success(null) }
             else -> result.notImplemented()
@@ -408,6 +483,29 @@ class MainActivity : FlutterActivity() {
         startActivityForResult(intent, REQUEST_PICK_VIDEOS)
     }
 
+    /**
+     * Deletes the phone's own copies of picked files, after Android asks
+     * the user (Android 11 and later). Answers how many were deleted.
+     */
+    private fun deleteOriginals(sources: List<String>, result: MethodChannel.Result) {
+        val uris = sources.mapNotNull { VaultFiles.libraryItem(it) }.distinct()
+        if (uris.isEmpty() || Build.VERSION.SDK_INT < 30) {
+            result.success(0)
+            return
+        }
+        pendingDelete?.success(0)
+        try {
+            val request = MediaStore.createDeleteRequest(contentResolver, uris)
+            pendingDelete = result
+            pendingDeleteCount = uris.size
+            @Suppress("DEPRECATION")
+            startIntentSenderForResult(request.intentSender, REQUEST_DELETE, null, 0, 0, 0)
+        } catch (e: Exception) {
+            pendingDelete = null
+            result.error("engine", e.message ?: e.toString(), null)
+        }
+    }
+
     private fun pickFolder(result: MethodChannel.Result) {
         pendingFolder?.success(null)
         pendingFolder = result
@@ -420,6 +518,11 @@ class MainActivity : FlutterActivity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
+            REQUEST_DELETE -> {
+                val result = pendingDelete ?: return
+                pendingDelete = null
+                result.success(if (resultCode == Activity.RESULT_OK) pendingDeleteCount else 0)
+            }
             REQUEST_PICK_VIDEOS -> {
                 val result = pendingPick ?: return
                 pendingPick = null
@@ -592,5 +695,6 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_PICK_FOLDER = 42
         private const val REQUEST_NOTIFY = 43
         private const val REQUEST_VIDEO_ACCESS = 44
+        private const val REQUEST_DELETE = 45
     }
 }

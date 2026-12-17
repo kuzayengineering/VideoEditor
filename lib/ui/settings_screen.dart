@@ -7,6 +7,8 @@ import '../app_services.dart';
 import '../captions/speech_models.dart';
 import '../engine/android/android_engine.dart';
 import '../effects/parts_model.dart';
+import '../secure/secure_home.dart';
+import '../secure/vault.dart';
 
 /// The app's options.
 class SettingsScreen extends StatelessWidget {
@@ -47,6 +49,21 @@ class SettingsScreen extends StatelessWidget {
             if (Platform.isAndroid) const _SmoothPreview(),
             const Divider(),
             const _DownloadedModels(),
+            // Kept out of the way, at the very end.
+            if (Platform.isAndroid && SecureVault.instance != null) ...[
+              const SizedBox(height: 48),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.lock_outline, size: 20),
+                title: const Text('Secure projects'),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        SecureHomeScreen(vault: SecureVault.instance!),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

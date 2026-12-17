@@ -3,10 +3,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app_services.dart';
 import 'app_settings.dart';
 import 'engine/android/android_engine.dart';
+import 'secure/lock.dart';
+import 'secure/vault.dart';
+import 'secure/vault_crypto.dart';
 import 'ui/home_screen.dart';
 
 Future<void> main() async {
@@ -17,6 +21,13 @@ Future<void> main() async {
   final services = await AppServices.create();
   final engine = services.engine;
   if (engine is AndroidMediaEngine) {
+    // Secure projects (encrypted, behind a passcode).
+    try {
+      SecureVault.instance = SecureVault(
+        AndroidVaultCrypto(),
+        (await getApplicationSupportDirectory()).path,
+      );
+    } catch (_) {}
     // Smooth-preview copies on or off, now and whenever it's changed.
     var smooth = AppSettings.instance.smoothPreview;
     unawaited(engine.setSmoothPreview(smooth));
@@ -60,6 +71,7 @@ class VideoEditorApp extends StatelessWidget {
       services: services,
       child: MaterialApp(
         title: 'Video Editor',
+        navigatorKey: SecureLock.navigatorKey,
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           colorScheme: scheme,
