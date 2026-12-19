@@ -126,6 +126,9 @@ class LiveBlendPlayer(
      * empty, and some phones refuse to read an empty one). */
     private var gotA = false
     private var gotB = false
+
+    /** Where layer B waits (paused) for the next transition, or -1. */
+    private var parkedAtUs = -1L
     private var blender: TransitionBlender? = null
     private var blenderFor: List<Blend>? = null
     private var drawPosted = false
@@ -191,13 +194,31 @@ class LiveBlendPlayer(
             hdrWanted = true
             gl.post { remakeWindow() }
         }
-        // Layer B follows A. It is only corrected away from transitions
-        // (a jump shows as a short stall).
+        // Layer B only plays around transitions (from a moment before
+        // each one): the rest of the time it waits, paused, at the start of
+        // that run-up, so the phone decodes one video, not two at once.
+        // While playing it follows A; it is only corrected before the
+        // transition itself (a jump shows as a short stall).
         if (startsB.isNotEmpty() && a.playWhenReady) {
-            if (!b.playWhenReady) b.play()
-            val posB = startsB[ib] + b.currentPosition * 1000
-            if (Math.abs(posA - posB) > 60_000 && !nearWindow(posA, 400_000)) {
-                seekLayerB(posA + 30_000)
+            val near = windows.any { posA >= it.startUs - RUN_UP_US && posA < it.startUs + it.durationUs }
+            if (near) {
+                parkedAtUs = -1L
+                if (!b.playWhenReady) b.play()
+                val posB = startsB[ib] + b.currentPosition * 1000
+                if (Math.abs(posA - posB) > 60_000 && !nearWindow(posA, 400_000)) {
+                    seekLayerB(posA + 30_000)
+                }
+            } else {
+                if (b.playWhenReady) b.pause()
+                val next = windows.filter { it.startUs > posA }.minByOrNull { it.startUs }
+                if (next != null) {
+                    val at = maxOf(0L, next.startUs - RUN_UP_US)
+                    if (at != parkedAtUs) {
+                        parkedAtUs = at
+                        b.setSeekParameters(SeekParameters.EXACT)
+                        seekLayerB(at)
+                    }
+                }
             }
         }
     }
@@ -229,6 +250,7 @@ class LiveBlendPlayer(
         val keep = keepUs.coerceAtLeast(0)
         val (ia, oa) = locate(startsA, layerA, keep)
         val (ib, ob) = locate(startsB, layerB, keep)
+        parkedAtUs = -1L
         a.setMediaItems(items(layerA), ia, oa)
         b.setMediaItems(items(layerB), ib, ob)
         a.prepare()
@@ -274,7 +296,7 @@ class LiveBlendPlayer(
 
     fun play() {
         a.play()
-        b.play()
+        // Layer B starts when a transition is near (see update).
     }
 
     fun pause() {
@@ -292,6 +314,7 @@ class LiveBlendPlayer(
         b.setSeekParameters(SeekParameters.EXACT)
         val (i, off) = locate(startsA, segA, timeUs)
         a.seekTo(i, off)
+        parkedAtUs = -1L
         seekLayerB(timeUs)
     }
 
@@ -743,6 +766,9 @@ class LiveBlendPlayer(
 
     companion object {
         private const val TAG = "LiveBlendPlayer"
+
+        /** Layer B starts playing this long before each transition. */
+        private const val RUN_UP_US = 1_200_000L
 
         const val LAYER_VERTEX = """#version 100
 attribute vec4 aFramePosition;

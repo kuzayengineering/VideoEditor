@@ -289,6 +289,12 @@ class AndroidMediaEngine implements MediaEngine {
   Future<void> deletePreviewCopies() =>
       _channel.invokeMethod<void>('previewCopiesDelete');
 
+  /// Deletes only these videos' smooth-preview copies.
+  Future<void> deletePreviewCopiesFor(Set<String> sources) =>
+      _channel.invokeMethod<void>('previewCopiesDeleteFor', {
+        'sources': sources.toList(),
+      });
+
   /// Stops the editing copy being made (its half-made file is removed).
   Future<void> cancelEditingCopy() =>
       _channel.invokeMethod<void>('cancelEditingCopy');

@@ -50,6 +50,21 @@ object PreviewCopies {
     private val skip = HashSet<String>()
     private val waiting = LinkedHashSet<String>()
     private var running: String? = null
+
+    /** The preview is playing: no copy is made meanwhile (one being made
+     * stops, and starts again a few seconds after playing stops). */
+    @Volatile private var playing = false
+    private var appContext: Context? = null
+    private val resume = Runnable {
+        appContext?.let { synchronized(this) { startNext(it) } }
+    }
+
+    fun setPlaying(on: Boolean) {
+        if (playing == on) return
+        playing = on
+        main.removeCallbacks(resume)
+        if (!on) main.postDelayed(resume, 3000)
+    }
     @Volatile private var progress = 0.0
 
     private fun dir(context: Context) = File(context.cacheDir, "preview-copies").apply { mkdirs() }
@@ -78,6 +93,7 @@ object PreviewCopies {
     @Synchronized
     fun want(context: Context, sources: Collection<String>) {
         if (!enabled) return
+        appContext = context.applicationContext
         for (s in sources) {
             if (s in ready || s in skip || s == running) continue
             if (fileFor(context, s).exists()) continue
@@ -109,9 +125,24 @@ object PreviewCopies {
 
     @Volatile private var runningPart: String? = null
 
+    /** Being made, but deleted meanwhile: thrown away when done. */
+    private val discard = HashSet<String>()
+
+    /** Deletes the copies of these sources only (a secure project's, when
+     * it closes); other projects keep theirs. */
+    @Synchronized
+    fun deleteFor(context: Context, sources: Collection<String>) {
+        for (s in sources) {
+            waiting.remove(s)
+            ready.remove(s)
+            skip.remove(s)
+            if (s == running) discard.add(s) else fileFor(context, s).delete()
+        }
+    }
+
     @Synchronized
     private fun startNext(context: Context) {
-        if (running != null || !enabled) return
+        if (running != null || !enabled || playing) return
         val next = waiting.firstOrNull() ?: return
         waiting.remove(next)
         running = next
@@ -129,11 +160,23 @@ object PreviewCopies {
             synchronized(this) {
                 running = null
                 runningPart = null
+                if (discard.remove(next)) {
+                    made?.let { File(it).delete() }
+                    made = null
+                    stopped = true
+                    waiting.remove(next)
+                }
                 if (made != null) {
                     ready[next] = made
                     fresh.add(next)
                 } else if (!stopped) {
                     skip.add(next)
+                } else if (enabled) {
+                    // Stopped for playing: first in line again.
+                    val rest = waiting.toList()
+                    waiting.clear()
+                    waiting.add(next)
+                    waiting.addAll(rest)
                 }
                 startNext(context)
                 if (running == null && waiting.isEmpty() && fresh.isNotEmpty()) {
@@ -197,7 +240,7 @@ object PreviewCopies {
             iFrameSeconds = 0.25f,
             videoEffects = effects,
             onProgress = { progress = it },
-            isCancelled = { !enabled },
+            isCancelled = { !enabled || playing },
         )
         try {
             attempt(false)

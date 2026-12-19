@@ -739,7 +739,7 @@ class SecureVault {
     } catch (_) {}
     if (engine is AndroidMediaEngine) {
       try {
-        await engine.deletePreviewCopies();
+        await engine.deletePreviewCopiesFor(sources);
       } catch (_) {}
     }
     try {

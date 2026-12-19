@@ -324,6 +324,9 @@ class PreviewManager(private val context: Context) {
     }
 
     fun play() {
+        // Copies wait: making one decodes the same big videos the preview
+        // is playing, and the phone can't do both smoothly.
+        PreviewCopies.setPlaying(true)
         live?.play()
         player?.play()
     }
@@ -393,6 +396,7 @@ class PreviewManager(private val context: Context) {
     fun pause() {
         live?.pause()
         player?.pause()
+        PreviewCopies.setPlaying(false)
     }
 
     /**
@@ -459,6 +463,7 @@ class PreviewManager(private val context: Context) {
     }
 
     fun release() {
+        PreviewCopies.setPlaying(false)
         live?.release()
         live = null
         player?.release()

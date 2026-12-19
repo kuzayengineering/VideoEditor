@@ -352,6 +352,13 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { preview.refresh() }
                 null
             }
+            "previewCopiesDeleteFor" -> {
+                val sources = call.argument<List<String>>("sources") ?: emptyList()
+                background(result) {
+                    PreviewCopies.deleteFor(applicationContext, sources)
+                    null
+                }
+            }
             "previewClearError" -> { EffectStatus.clearError(); result.success(null) }
             "renderTransition" -> {
                 TransitionRenderer.render(this, call.arguments as Map<*, *>) { error ->
