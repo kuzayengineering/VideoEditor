@@ -128,7 +128,9 @@ class MainActivity : FlutterActivity() {
                 val audioOnly = call.argument<Boolean>("audioOnly") ?: false
                 background(result, longWork) {
                     WorkService.keepAlive(applicationContext, "Reversing a clip", { Reverser.progress }) {
-                        Reverser.reverse(applicationContext, source, inUs, outUs, output, audioOnly)
+                        PreviewCopies.holdWhile {
+                            Reverser.reverse(applicationContext, source, inUs, outUs, output, audioOnly)
+                        }
                     }
                     output
                 }

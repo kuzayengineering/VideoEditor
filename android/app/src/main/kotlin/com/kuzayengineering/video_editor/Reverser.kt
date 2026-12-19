@@ -135,7 +135,10 @@ object Reverser {
                 why = "${e.javaClass.simpleName}: ${e.message} (batches of $cap)"
                 false
             }
-            if (fastOk || !why.contains("decoder stopped")) break
+            // Retried (smaller) when the decoder stalled, or when the
+            // encoder couldn't be connected to (e.g. busy a moment ago).
+            if (fastOk || !(why.contains("decoder stopped") || why.contains("native window"))) break
+            Thread.sleep(1000)
         }
         if (!fastOk) {
             part.delete()

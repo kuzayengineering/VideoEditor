@@ -49,7 +49,7 @@ object PreviewCopies {
     /** Sources that need no copy (already small) or couldn't be copied. */
     private val skip = HashSet<String>()
     private val waiting = LinkedHashSet<String>()
-    private var running: String? = null
+    @Volatile private var running: String? = null
 
     /** The preview is playing: no copy is made meanwhile (one being made
      * stops, and starts again a few seconds after playing stops). */
@@ -57,6 +57,27 @@ object PreviewCopies {
     private var appContext: Context? = null
     private val resume = Runnable {
         appContext?.let { synchronized(this) { startNext(it) } }
+    }
+
+    /** Other video work running (reversing): copies wait for it. */
+    private val holds = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Runs [work] with no copy being made meanwhile (they share the
+     * phone's video decoder and encoder). */
+    fun <T> holdWhile(work: () -> T): T {
+        holds.incrementAndGet()
+        try {
+            // A copy being made stops at its next frame: give it a moment
+            // to let go of the decoder and encoder.
+            val until = System.currentTimeMillis() + 5000
+            while (running != null && System.currentTimeMillis() < until) Thread.sleep(100)
+            return work()
+        } finally {
+            if (holds.decrementAndGet() == 0) {
+                main.removeCallbacks(resume)
+                main.postDelayed(resume, 3000)
+            }
+        }
     }
 
     fun setPlaying(on: Boolean) {
@@ -142,7 +163,7 @@ object PreviewCopies {
 
     @Synchronized
     private fun startNext(context: Context) {
-        if (running != null || !enabled || playing) return
+        if (running != null || !enabled || playing || holds.get() > 0) return
         val next = waiting.firstOrNull() ?: return
         waiting.remove(next)
         running = next
@@ -240,7 +261,7 @@ object PreviewCopies {
             iFrameSeconds = 0.25f,
             videoEffects = effects,
             onProgress = { progress = it },
-            isCancelled = { !enabled || playing },
+            isCancelled = { !enabled || playing || holds.get() > 0 },
         )
         try {
             attempt(false)
