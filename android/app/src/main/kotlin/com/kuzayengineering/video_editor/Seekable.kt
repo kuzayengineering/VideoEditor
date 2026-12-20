@@ -475,9 +475,8 @@ object Seekable {
         val holder = ProgressHolder()
         while (!done.await(500, TimeUnit.MILLISECONDS)) {
             if (isCancelled()) {
-                handler.post { transformer?.cancel() }
-                Thread.sleep(300)
-                thread.quitSafely()
+                handler.post { try { transformer?.cancel() } catch (_: Exception) {} }
+                Throttle.retireLater(thread)
                 part.delete()
                 throw java.util.concurrent.CancellationException("Cancelled")
             }
@@ -492,7 +491,7 @@ object Seekable {
             }
             read.await(1, TimeUnit.SECONDS)
         }
-        thread.quitSafely()
+        Throttle.retireLater(thread)
         failure?.let {
             part.delete()
             throw it

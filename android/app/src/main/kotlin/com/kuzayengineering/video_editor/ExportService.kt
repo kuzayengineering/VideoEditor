@@ -191,7 +191,7 @@ object ExportManager {
             val thread = android.os.HandlerThread(
                 "export", android.os.Process.THREAD_PRIORITY_BACKGROUND,
             ).apply { start() }
-            exportThread?.quitSafely()
+            exportThread?.let(Throttle::retireLater)
             exportThread = thread
             val work = Handler(thread.looper)
             this.work = work
@@ -314,7 +314,7 @@ object ExportManager {
             val at = lastProgress
             // Stop it on its own thread (it may never answer); forget it here.
             work?.post { try { t.cancel() } catch (_: Exception) {} }
-            exportThread?.quitSafely()
+            exportThread?.let(Throttle::retireLater)
             exportThread = null
             val req = request
             val svc = service

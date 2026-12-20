@@ -61,4 +61,14 @@ object Throttle {
     } catch (_: Throwable) {
         false
     }
+
+    /**
+     * Stops a Media3 [thread] once its Transformer can no longer need it.
+     * A Transformer that is stopped (or stalls and then gives up) still
+     * reports back on this thread, and Media3 crashes the app if the thread
+     * is already gone, so it is given half a minute first.
+     */
+    fun retireLater(thread: android.os.HandlerThread) {
+        android.os.Handler(thread.looper).postDelayed({ thread.quitSafely() }, 30_000)
+    }
 }
