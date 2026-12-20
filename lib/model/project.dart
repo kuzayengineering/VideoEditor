@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'captions.dart';
 import 'clip.dart';
+import 'layer_anchors.dart';
 import 'timecode.dart';
 
 export 'captions.dart';
@@ -746,17 +747,41 @@ class Project {
     final p = placementOf(clipId);
     if (p == null) return this;
     if (p.track.kind == TrackKind.main) {
-      // Text and picture overlays that start on this clip's frames go with
-      // it (they stick to their frames). Sound stays.
-      final gone = [
-        for (final t in [...overlayTracks, ...textTracks])
+      // Text, picture-in-picture and sound that start on this clip's
+      // frames go with it. One that runs on over the next clip keeps that
+      // part: it's trimmed to start where the next clip starts, and then
+      // stays with the next clip's first frame. Layers that start on
+      // other clips are left alone (they stick to their own frames).
+      final main = placementsOn(mainTrack);
+      final hasNext = p.index + 1 < main.length;
+      final nextStart = hasNext ? main[p.index + 1].startUs : p.endUs;
+      final nextAnchor = hasNext ? anchorAt(nextStart) : null;
+      bool startsOnIt(Clip c) {
+        final a = c.anchor;
+        if (a != null) return a.clipId == clipId;
+        return c.startUs >= p.startUs && c.startUs < nextStart;
+      }
+
+      final mine = [
+        for (final t in [...overlayTracks, ...textTracks, ...audioTracks])
           for (final c in t.clips)
-            if (c.anchor?.clipId == clipId) c.id,
+            if (startsOnIt(c)) c,
       ];
-      if (gone.isNotEmpty) {
+      if (mine.isNotEmpty) {
         var q = this;
-        for (final id in gone) {
-          q = q.deleteClip(id);
+        for (final c in mine) {
+          if (!hasNext || c.endUs <= nextStart + minClipUs) {
+            q = q.deleteClip(c.id);
+            continue;
+          }
+          q = q
+              .trimStart(c.id, nextStart - c.startUs)
+              .updateClip(
+                c.id,
+                (x) => nextAnchor == null
+                    ? x.copyWith(clearAnchor: true)
+                    : x.copyWith(anchor: nextAnchor),
+              );
         }
         return q.deleteClip(clipId);
       }
