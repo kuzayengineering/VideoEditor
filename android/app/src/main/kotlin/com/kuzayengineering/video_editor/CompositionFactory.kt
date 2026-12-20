@@ -197,6 +197,10 @@ object CompositionFactory {
             cursor = clip.startUs + clip.timelineUs
             any = true
         }
+        // Silence to the end of the video: every track then ends with the
+        // picture, and a sped-up or slowed-down sound is never the very end
+        // of its track (an export stalled at 95 % with one there).
+        if (any && videoLengthUs - cursor > 1000) builder.addGap(videoLengthUs - cursor)
         return if (any) builder.build() else null
     }
 
