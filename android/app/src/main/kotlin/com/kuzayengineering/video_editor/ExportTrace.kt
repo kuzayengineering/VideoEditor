@@ -26,6 +26,7 @@ object ExportTrace {
 
     fun reset() {
         where.clear()
+        cut.clear()
         videoUs = -1L
         videoFrames = 0
         audioUs = -1L
@@ -35,6 +36,7 @@ object ExportTrace {
         fun s(us: Long) = if (us < 0) "nothing" else "%.2f s".format(us / 1e6)
         append("written: picture to ${s(videoUs)} ($videoFrames frames), sound to ${s(audioUs)}")
         for ((k, v) in where.toSortedMap()) append("\n$k: $v")
+        for ((k, v) in cut.toSortedMap()) append("\n$k: $v")
     }
 
     /** Wraps the normal file writer to note how far each track got. */
@@ -103,4 +105,61 @@ object ExportTrace {
             frames = 0
         }
     }
+
+    /**
+     * Lets through at most [maxUs] of a sound clip and drops the rest.
+     * On one phone a sound clip taken from a video kept playing far past
+     * its end (163 s of a 4.6 s clip), so the sound ran on long after the
+     * picture and the export never finished. [maxUs] has room to spare,
+     * so it only ever cuts sound that shouldn't be there.
+     */
+    class LengthCap(
+        private val maxUs: Long,
+        private val track: String?,
+        private val item: Int,
+    ) : BaseAudioProcessor() {
+        private var frames = 0L
+        private var dropped = 0L
+
+        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
+            inputAudioFormat
+
+        override fun queueInput(inputBuffer: ByteBuffer) {
+            val n = inputBuffer.remaining()
+            if (n == 0) return
+            val f = inputAudioFormat
+            if (f.bytesPerFrame <= 0 || f.sampleRate <= 0) {
+                replaceOutputBuffer(n).put(inputBuffer).flip()
+                return
+            }
+            val limit = maxUs * f.sampleRate / 1_000_000L
+            val inFrames = (n / f.bytesPerFrame).toLong()
+            val keep = (limit - frames).coerceIn(0L, inFrames)
+            frames += inFrames
+            if (keep < inFrames) {
+                dropped += inFrames - keep
+                if (track != null) {
+                    cut[track] = "clip ${item + 1} ran on: %.2f s cut".format(dropped.toDouble() / f.sampleRate)
+                }
+            }
+            val bytes = (keep * f.bytesPerFrame).toInt()
+            val out = replaceOutputBuffer(bytes)
+            if (bytes > 0) {
+                val end = inputBuffer.limit()
+                inputBuffer.limit(inputBuffer.position() + bytes)
+                out.put(inputBuffer)
+                inputBuffer.limit(end)
+            }
+            inputBuffer.position(inputBuffer.limit())
+            out.flip()
+        }
+
+        override fun onFlush() {
+            frames = 0
+            dropped = 0
+        }
+    }
+
+    /** Per sound track: sound that ran on past its clip's end and was cut. */
+    val cut = ConcurrentHashMap<String, String>()
 }

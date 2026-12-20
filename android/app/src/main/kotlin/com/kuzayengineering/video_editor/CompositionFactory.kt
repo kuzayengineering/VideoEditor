@@ -196,7 +196,8 @@ object CompositionFactory {
                 .setRemoveVideo(true)
                 .setEffects(
                     Effects(
-                        soundEffects(clip) + gainProcessors(clip) +
+                        listOf(lengthCap(clip, trace, index)) +
+                            soundEffects(clip) + gainProcessors(clip) +
                             listOfNotNull(trace?.let { ExportTrace.Tracer(it, index) }),
                         listOf(),
                     )
@@ -212,6 +213,12 @@ object CompositionFactory {
         // of its track (an export stalled at 95 % with one there).
         if (any && videoLengthUs - cursor > 1000) builder.addGap(videoLengthUs - cursor)
         return if (any) builder.build() else null
+    }
+
+    /** Cuts sound that runs on past the clip's end, with a second to spare. */
+    private fun lengthCap(s: Segment, trace: String?, index: Int): AudioProcessor {
+        val span = maxOf(s.timelineUs, s.outUs - s.inUs, 0L)
+        return ExportTrace.LengthCap(span + 1_000_000L, trace, index)
     }
 
     private fun gainProcessors(s: Segment): List<AudioProcessor> {
