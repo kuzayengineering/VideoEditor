@@ -6,7 +6,5 @@ import java.util.concurrent.Executors
  * another, never side by side (each needs a video decoder and encoder, and
  * the phone has only a few), and never hold up quick work. */
 object LongWork {
-    val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "long-work").apply { priority = Thread.NORM_PRIORITY - 1 }
-    }
+    val executor = Executors.newSingleThreadExecutor(Throttle.threads("long-work"))
 }

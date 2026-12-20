@@ -527,7 +527,7 @@ class OutfitEffect(
 
         /** Where bare skin of the body is (not the face), 256 × 256, top row first. */
         private fun skin(px: ByteArray, w: Int, h: Int): ByteArray {
-            val interp = parts ?: Interpreter(File(e.partsModel), Interpreter.Options().setNumThreads(4))
+            val interp = parts ?: Interpreter(File(e.partsModel), Interpreter.Options().setNumThreads(Throttle.modelThreads))
                 .also { parts = it }
             input.rewind()
             for (y in 0 until SIZE) {

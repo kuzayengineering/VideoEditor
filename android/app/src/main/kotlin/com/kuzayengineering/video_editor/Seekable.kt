@@ -405,7 +405,9 @@ object Seekable {
         isCancelled: () -> Boolean = { cancelled },
     ) {
         part.delete()
-        val thread = android.os.HandlerThread("editing-copy").apply { start() }
+        val thread = android.os.HandlerThread(
+            "editing-copy", android.os.Process.THREAD_PRIORITY_BACKGROUND,
+        ).apply { start() }
         val handler = android.os.Handler(thread.looper)
         val done = CountDownLatch(1)
         var failure: Throwable? = null

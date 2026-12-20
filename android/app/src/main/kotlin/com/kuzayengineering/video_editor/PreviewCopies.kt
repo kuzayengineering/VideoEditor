@@ -80,6 +80,12 @@ object PreviewCopies {
         }
     }
 
+    /** Starts waiting copies a few seconds from now (e.g. it cooled down). */
+    fun resumeLater() {
+        main.removeCallbacks(resume)
+        main.postDelayed(resume, 3000)
+    }
+
     fun setPlaying(on: Boolean) {
         if (playing == on) return
         playing = on
@@ -164,6 +170,9 @@ object PreviewCopies {
     @Synchronized
     private fun startNext(context: Context) {
         if (running != null || !enabled || playing || holds.get() > 0) return
+        // Optional work: not while the phone is hot or short of memory
+        // (tried again when it cools down, or the next time it's asked for).
+        if (Throttle.hot || Throttle.lowMemory(context)) return
         val next = waiting.firstOrNull() ?: return
         waiting.remove(next)
         running = next
@@ -261,7 +270,7 @@ object PreviewCopies {
             iFrameSeconds = 0.25f,
             videoEffects = effects,
             onProgress = { progress = it },
-            isCancelled = { !enabled || playing || holds.get() > 0 },
+            isCancelled = { !enabled || playing || holds.get() > 0 || Throttle.hot },
         )
         try {
             attempt(false)

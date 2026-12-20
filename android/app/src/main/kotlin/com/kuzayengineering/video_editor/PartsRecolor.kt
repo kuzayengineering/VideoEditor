@@ -116,7 +116,7 @@ class PartsRecolor(
         private fun classify(px: ByteArray, w: Int, h: Int, timeUs: Long): ByteArray {
             val interp = interpreter ?: Interpreter(
                 File(model),
-                Interpreter.Options().setNumThreads(4),
+                Interpreter.Options().setNumThreads(Throttle.modelThreads),
             ).also { interpreter = it }
             // The small picture, top row first (people upright). It is also
             // sent back with the result: the edges are snapped to it.

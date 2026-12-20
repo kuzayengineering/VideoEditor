@@ -75,7 +75,7 @@ object PersonCutout {
         }
 
         private fun segment(px: ByteArray, w: Int, h: Int, timeUs: Long): ByteArray {
-            val interp = interpreter ?: Interpreter(loadModel(), Interpreter.Options().setNumThreads(2))
+            val interp = interpreter ?: Interpreter(loadModel(), Interpreter.Options().setNumThreads(Throttle.modelThreads))
                 .also { interpreter = it }
             // The read-back picture starts at the bottom row; the model wants
             // the top row first (people upright).

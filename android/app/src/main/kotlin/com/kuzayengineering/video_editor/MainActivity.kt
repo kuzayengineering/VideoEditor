@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
  * threads; answers are always delivered back on the main thread.
  */
 class MainActivity : FlutterActivity() {
-    private val io = Executors.newFixedThreadPool(3)
+    private val io = Executors.newFixedThreadPool(3, Throttle.threads("engine"))
 
     /** Long jobs (reversing, editing copies), one at a time on their own
      * thread, so pictures, sound outlines and the preview never wait
@@ -48,11 +48,12 @@ class MainActivity : FlutterActivity() {
     private var pendingDeleteCount = 0
 
     /** Secure projects: encrypting and decrypting, one file at a time. */
-    private val vaultWork = Executors.newSingleThreadExecutor()
+    private val vaultWork = Executors.newSingleThreadExecutor(Throttle.threads("vault"))
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         CompositionFactory.context = applicationContext
+        Throttle.watch(applicationContext) { PreviewCopies.resumeLater() }
         CrashReport.install(applicationContext)
         textures = flutterEngine.renderer
         flutterEngine.platformViewsController.registry

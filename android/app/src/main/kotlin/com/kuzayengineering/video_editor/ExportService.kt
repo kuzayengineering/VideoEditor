@@ -188,7 +188,9 @@ object ExportManager {
             // Media3 is driven from a thread of its own (not the app's main
             // thread): its progress question waits for an answer, so if the
             // export ever got stuck the whole app would freeze with it.
-            val thread = android.os.HandlerThread("export").apply { start() }
+            val thread = android.os.HandlerThread(
+                "export", android.os.Process.THREAD_PRIORITY_BACKGROUND,
+            ).apply { start() }
             exportThread?.quitSafely()
             exportThread = thread
             val work = Handler(thread.looper)
