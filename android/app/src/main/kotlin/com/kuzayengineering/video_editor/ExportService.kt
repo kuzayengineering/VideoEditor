@@ -193,11 +193,13 @@ object ExportManager {
             exportThread = thread
             val work = Handler(thread.looper)
             this.work = work
+            ExportTrace.reset()
             val t = Transformer.Builder(ctx)
                 .setLooper(thread.looper)
                 .setVideoMimeType(if (req.codec == "h264") MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setEncoderFactory(encoders)
+                .setMuxerFactory(ExportTrace.MuxerFactory())
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         main.post { if (transformer != null && transformer === tRef) onEncoded() }
@@ -355,7 +357,8 @@ object ExportManager {
             }
             if (!r.frameCap) append("(second try, no frame dropping)\n")
             append("texts ${r.texts.size}, dips ${r.dips.size}, pip ${r.pips.size}, ")
-            append("blends ${if (r.blends != null) "yes" else "no"}")
+            append("blends ${if (r.blends != null) "yes" else "no"}\n")
+            append(ExportTrace.report())
         }
     }
 

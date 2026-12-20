@@ -107,7 +107,9 @@ object CompositionFactory {
         blends: BlendInput? = null,
         pips: List<PipLayer> = emptyList(),
     ): Composition {
-        val items = segments.map { item(it, width, height, maxFrameRate, withGain) }
+        val items = segments.mapIndexed { i, s ->
+            item(s, width, height, maxFrameRate, withGain, trace = if (withGain) i else -1)
+        }
         val videoLengthUs = segments.sumOf { it.timelineUs }
         val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
         val mixing = blends != null && blends.windows.isNotEmpty() && blends.layerB.isNotEmpty()
@@ -128,12 +130,14 @@ object CompositionFactory {
             sequences += seq.build()
         }
         val layered = mixing || pips.isNotEmpty()
-        for (track in audioTracks) {
-            audioSequence(track, videoLengthUs)?.let { sequences += it }
+        audioTracks.forEachIndexed { n, track ->
+            audioSequence(track, videoLengthUs, if (withGain) "sound track ${n + 1}" else null)
+                ?.let { sequences += it }
         }
         if (mixing) {
             // The incoming clips' sound, fading in under the outgoing sound.
-            audioSequence(blends!!.audio, videoLengthUs)?.let { sequences += it }
+            audioSequence(blends!!.audio, videoLengthUs, if (withGain) "transition sound" else null)
+                ?.let { sequences += it }
         }
         val builder = Composition.Builder(sequences)
         if (layered) {
@@ -166,11 +170,11 @@ object CompositionFactory {
     }
 
     /** One audio track: its clips with silent gaps in between. */
-    private fun audioSequence(track: List<Segment>, videoLengthUs: Long): EditedMediaItemSequence? {
+    private fun audioSequence(track: List<Segment>, videoLengthUs: Long, trace: String? = null): EditedMediaItemSequence? {
         val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         var cursor = 0L
         var any = false
-        for (s in track.sortedBy { it.startUs }) {
+        for ((index, s) in track.sortedBy { it.startUs }.withIndex()) {
             if (s.startUs >= videoLengthUs || s.volume <= 0) continue
             if (s.startUs > cursor) builder.addGap(s.startUs - cursor)
             // Never run past the end of the video.
@@ -190,7 +194,13 @@ object CompositionFactory {
                 .build()
             val b = EditedMediaItem.Builder(mediaItem)
                 .setRemoveVideo(true)
-                .setEffects(Effects(soundEffects(clip) + gainProcessors(clip), listOf()))
+                .setEffects(
+                    Effects(
+                        soundEffects(clip) + gainProcessors(clip) +
+                            listOfNotNull(trace?.let { ExportTrace.Tracer(it, index) }),
+                        listOf(),
+                    )
+                )
             if (clip.sourceDurationUs > 0) b.setDurationUs(clip.sourceDurationUs)
             applySpeed(b, clip.speed)
             builder.addItem(b.build())
@@ -250,6 +260,7 @@ object CompositionFactory {
         maxFrameRate: Int?,
         withGain: Boolean,
         silent: Boolean = false,
+        trace: Int = -1,
     ): EditedMediaItem {
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(s.source))
@@ -348,7 +359,8 @@ object CompositionFactory {
             silent -> listOf()
             // Export: pitch, equalizer, delay and reverb too. (The preview
             // plays clips with sound effects through its own small players.)
-            withGain -> soundEffects(s) + gainProcessors(s)
+            withGain -> soundEffects(s) + gainProcessors(s) +
+                listOfNotNull(if (trace >= 0) ExportTrace.Tracer("main clips' sound", trace) else null)
             // Preview: the fade under a mixing transition, and the app's
             // live volume (see LiveGainProcessor).
             s.blendOutUs > 0 ->
