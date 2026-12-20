@@ -233,7 +233,7 @@ object CompositionFactory {
 
     /** The clip's sound effects (its pitch setting included; speed changes
      * keep the pitch by themselves, see [applySpeed]). */
-    private fun soundEffects(s: Segment): List<AudioProcessor> {
+    internal fun soundEffects(s: Segment): List<AudioProcessor> {
         val fx = s.fx
         val list = mutableListOf<AudioProcessor>()
         fx?.noise?.let { list += NoiseReducer(it) }

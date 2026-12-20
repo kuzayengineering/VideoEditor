@@ -65,6 +65,8 @@ data class ExportRequest(
     /** False on the automatic second try after a stall: no frame dropping
      * at all (see CompositionFactory). */
     val frameCap: Boolean = true,
+    /** The sound effects have been made into files (see SoundPrep). */
+    val soundPrepared: Boolean = false,
 ) {
     companion object {
         fun from(m: Map<String, Any?>) = ExportRequest(
@@ -152,6 +154,24 @@ object ExportManager {
         service = svc
         request = req
         val ctx = svc.applicationContext
+        if (!req.soundPrepared && SoundPrep.needed(req.audioTracks)) {
+            // Sound effects are made first, into plain sound files (see
+            // SoundPrep), then the export starts with those.
+            message = "Preparing sound effects…"
+            io.execute {
+                val tracks = try {
+                    SoundPrep.prepare(ctx, req.audioTracks) { service !== svc || !isBusy }
+                } catch (e: Exception) {
+                    req.audioTracks
+                }
+                main.post {
+                    if (service === svc && state == "preparing") {
+                        run(svc, req.copy(audioTracks = tracks, soundPrepared = true))
+                    }
+                }
+            }
+            return
+        }
         val temp = File(ctx.cacheDir, "export-in-progress.mp4").apply { delete() }
         tempFile = temp
 
