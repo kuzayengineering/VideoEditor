@@ -195,7 +195,9 @@ object ExportManager {
             exportThread = thread
             val work = Handler(thread.looper)
             this.work = work
-            ExportTrace.reset()
+            ExportTrace.reset(req.expectedDurationUs)
+            writtenSince = 0L
+            wrapping = false
             val t = Transformer.Builder(ctx)
                 .setLooper(thread.looper)
                 .setVideoMimeType(if (req.codec == "h264") MimeTypes.VIDEO_H264 else MimeTypes.VIDEO_H265)
@@ -309,6 +311,19 @@ object ExportManager {
     private fun watchdog() {
         val t = transformer ?: return
         if (state != "running") return
+        // Everything is written but Media3 hasn't wrapped up (a sound clip
+        // that runs on has kept it going before): after ten seconds, the
+        // file is closed off as it is and saved.
+        if (ExportTrace.everythingWritten()) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (writtenSince == 0L) writtenSince = now
+            if (now - writtenSince > 10_000L) {
+                wrapUp(t)
+                return
+            }
+        } else {
+            writtenSince = 0L
+        }
         if (android.os.SystemClock.elapsedRealtime() - lastProgressAt > stallMs) {
             val details = describe()
             val at = lastProgress
@@ -336,6 +351,46 @@ object ExportManager {
         main.postDelayed(::watchdog, 2000)
     }
 
+    /** When [ExportTrace.everythingWritten] first held (0: not yet). */
+    private var writtenSince = 0L
+    /** Between [wrapUp] stopping Media3 and the file being saved. */
+    @Volatile private var wrapping = false
+
+    /**
+     * Stops Media3 (which closes the file off with everything written so
+     * far) and saves the video as usual. If Media3 doesn't answer, it's
+     * reported as a stuck export after all.
+     */
+    private fun wrapUp(t: Transformer) {
+        val details = describe()
+        state = "finishing"
+        wrapping = true
+        tRef = null
+        message = "Finishing the video…"
+        var answered = false
+        work?.post {
+            try { t.cancel() } catch (_: Exception) {}
+            main.post {
+                if (!wrapping || state != "finishing") return@post
+                wrapping = false
+                answered = true
+                onEncoded()
+            }
+        }
+        exportThread?.let(Throttle::retireLater)
+        exportThread = null
+        main.postDelayed({
+            if (!answered && wrapping && state == "finishing") {
+                wrapping = false
+                transformer = null
+                fail(
+                    "The export got stuck at the very end and couldn't be finished. " +
+                        "Please copy these details and send them:\n$details"
+                )
+            }
+        }, 20_000L)
+    }
+
     /** What the export was made of (for reports of stuck exports). */
     private fun describe(): String {
         val r = request ?: return "(no details)"
@@ -350,7 +405,14 @@ object ExportManager {
             if (x.startUs > 0) append(" @").append(ms(x.startUs))
             if (!x.hasAudio) append(" no-sound")
         }
+        val version = try {
+            val c = service?.applicationContext
+            c?.packageManager?.getPackageInfo(c.packageName, 0)?.versionName ?: "?"
+        } catch (_: Exception) {
+            "?"
+        }
         return buildString {
+            append("app $version; ")
             append("size ${r.width}x${r.height} ${r.frameRate}fps ${r.codec} ${r.range}; ")
             append("expected ${ms(r.expectedDurationUs)}, ${r.expectedFrames} frames\n")
             append("video: ").append(r.segments.joinToString("; ") { seg(it) }).append("\n")

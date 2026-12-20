@@ -23,8 +23,15 @@ object ExportTrace {
     @Volatile var videoUs = -1L
     @Volatile var videoFrames = 0
     @Volatile var audioUs = -1L
+    /** The video's length: sound after it isn't written. */
+    @Volatile var endUs = Long.MAX_VALUE
+    /** Sound after the end that was left out. */
+    @Volatile var audioDroppedUs = -1L
 
-    fun reset() {
+    fun reset(lengthUs: Long = Long.MAX_VALUE) {
+        endUs = if (lengthUs > 0) lengthUs else Long.MAX_VALUE
+        audioDroppedUs = -1L
+        caps.clear()
         where.clear()
         cut.clear()
         videoUs = -1L
@@ -37,6 +44,16 @@ object ExportTrace {
         append("written: picture to ${s(videoUs)} ($videoFrames frames), sound to ${s(audioUs)}")
         for ((k, v) in where.toSortedMap()) append("\n$k: $v")
         for ((k, v) in cut.toSortedMap()) append("\n$k: $v")
+        for ((k, v) in caps.toSortedMap()) append("\n$k (length check): $v")
+        if (audioDroppedUs >= 0) append("\nsound after the end left out, up to ${s(audioDroppedUs)}")
+    }
+
+    /** Whether the whole picture and the sound to its end are written. */
+    fun everythingWritten(): Boolean {
+        val end = endUs
+        if (end == Long.MAX_VALUE) return false
+        val margin = 50_000L
+        return videoUs >= end - margin && (audioDroppedUs >= 0 || audioUs >= end - margin)
     }
 
     /** Wraps the normal file writer to note how far each track got. */
@@ -55,6 +72,11 @@ object ExportTrace {
                 }
 
                 override fun writeSampleData(trackId: Int, byteBuffer: ByteBuffer, bufferInfo: BufferInfo) {
+                    if (trackId !in video && bufferInfo.presentationTimeUs > endUs + 20_000L) {
+                        // Sound after the end of the video: left out.
+                        audioDroppedUs = maxOf(audioDroppedUs, bufferInfo.presentationTimeUs)
+                        return
+                    }
                     m.writeSampleData(trackId, byteBuffer, bufferInfo)
                     if (trackId in video) {
                         videoUs = maxOf(videoUs, bufferInfo.presentationTimeUs)
@@ -92,7 +114,9 @@ object ExportTrace {
             val f = inputAudioFormat
             if (f.bytesPerFrame > 0) frames += n / f.bytesPerFrame
             val secs = if (f.sampleRate > 0) frames.toDouble() / f.sampleRate else 0.0
-            where[track] = "clip ${item + 1}, %.2f s into it".format(secs)
+            where[track] = "clip ${item + 1}, %.2f s into it (%d Hz, %d ch, enc %d)".format(
+                secs, f.sampleRate, f.channelCount, f.encoding,
+            )
         }
 
         override fun onQueueEndOfStream() {
@@ -142,6 +166,11 @@ object ExportTrace {
                     cut[track] = "clip ${item + 1} ran on: %.2f s cut".format(dropped.toDouble() / f.sampleRate)
                 }
             }
+            if (track != null) {
+                caps[track] = "clip ${item + 1}: %.2f s in, limit %.2f s (%d Hz, %d ch, enc %d)".format(
+                    frames.toDouble() / f.sampleRate, maxUs / 1e6, f.sampleRate, f.channelCount, f.encoding,
+                )
+            }
             val bytes = (keep * f.bytesPerFrame).toInt()
             val out = replaceOutputBuffer(bytes)
             if (bytes > 0) {
@@ -162,4 +191,7 @@ object ExportTrace {
 
     /** Per sound track: sound that ran on past its clip's end and was cut. */
     val cut = ConcurrentHashMap<String, String>()
+
+    /** Per sound track: what the latest length check saw. */
+    val caps = ConcurrentHashMap<String, String>()
 }
