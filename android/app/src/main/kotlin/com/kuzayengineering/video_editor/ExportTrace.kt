@@ -1,6 +1,5 @@
 package com.kuzayengineering.video_editor
 
-import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
@@ -69,7 +68,7 @@ object ExportTrace {
             }
         }
 
-        override fun getSupportedSampleMimeTypes(@C.TrackType trackType: Int): ImmutableList<String> =
+        override fun getSupportedSampleMimeTypes(trackType: Int): ImmutableList<String> =
             inner.getSupportedSampleMimeTypes(trackType)
 
         override fun supportsWritingNegativeTimestampsInEditList(): Boolean =
