@@ -546,8 +546,36 @@ List<PipLayerPlan> pipLayersOf(
   return layers;
 }
 
-/// One dip through a colour on the timeline.
-typedef Dip = ({int startUs, int durationUs, int color});
+/// One dip through a colour on the timeline. [shape]: 0 to the colour and
+/// back (between clips), 1 from the colour (the start), 2 to it (the end).
+typedef Dip = ({int startUs, int durationUs, int color, int shape});
+
+/// How much of [d]'s colour covers the picture at [timeUs] (0–1).
+double dipAmount(Dip d, int timeUs) {
+  if (timeUs < d.startUs || timeUs >= d.startUs + d.durationUs) return 0;
+  final p = (timeUs - d.startUs) / d.durationUs;
+  return switch (d.shape) {
+    1 => 1 - p,
+    2 => p,
+    _ => 1 - (2 * p - 1).abs(),
+  };
+}
+
+/// A custom-zoom piece as sent to the phone's export.
+Map<String, Object?> zoomSpanMap(ZoomSpan z) => {
+  'startUs': z.startUs,
+  'endUs': z.endUs,
+  'from': z.from.toJson(),
+  'to': z.to.toJson(),
+};
+
+/// [d] as sent to the phone's player and export.
+Map<String, Object?> dipMap(Dip d) => {
+  'startUs': d.startUs,
+  'durationUs': d.durationUs,
+  'color': d.color,
+  'shape': d.shape,
+};
 
 /// Where the dips through black/white happen on the timeline: every
 /// transition without a pre-rendered copy, or with [blend] only the
@@ -560,7 +588,22 @@ List<Dip> dipsOf(
 }) {
   final ps = project.placementsOn(project.mainTrack);
   final clips = project.mainTrack.clips;
+  final open = project.openingUs, close = project.closingUs;
   return [
+    if (open > 0)
+      (
+        startUs: 0,
+        durationUs: open,
+        color: project.opening!.kind.dipColor,
+        shape: 1,
+      ),
+    if (close > 0 && ps.isNotEmpty)
+      (
+        startUs: ps.last.endUs - close,
+        durationUs: close,
+        color: project.closing!.kind.dipColor,
+        shape: 2,
+      ),
     for (var i = 0; i + 1 < ps.length; i++)
       if (project.transitionUsAfter(i) > 0 &&
           transitionFiles[project.transitionKey(i)] == null &&
@@ -569,6 +612,7 @@ List<Dip> dipsOf(
           startUs: ps[i + 1].startUs,
           durationUs: project.transitionUsAfter(i),
           color: clips[i].transition!.kind.dipColor,
+          shape: 0,
         ),
   ];
 }

@@ -125,6 +125,11 @@ enum TransitionKind {
   pixelize('Pixelate', 'pixelize', 3, TransitionGroup.basic),
   zoom('Zoom in', 'zoomin', 4, TransitionGroup.basic),
 
+  /// A punch-in: the outgoing clip zooms in to a chosen part of the picture
+  /// (over as long as the user likes) and the next clip starts there. No
+  /// overlap: the clips meet at a plain cut. See [ZoomSpec].
+  zoomCut('Custom zoom', 'fade', 200, TransitionGroup.basic),
+
   slideLeft('Slide left', 'slideleft', 10, TransitionGroup.slide),
   slideRight('Slide right', 'slideright', 11, TransitionGroup.slide),
   slideUp('Slide up', 'slideup', 12, TransitionGroup.slide),
@@ -366,39 +371,148 @@ enum TransitionKind {
   /// being mixed.
   bool get isDip => code == 0;
 
+  /// The custom zoom (see [ZoomSpec]): not a mix of two clips.
+  bool get isZoomCut => this == TransitionKind.zoomCut;
+
+  /// Usable before the first clip or after the last (fades from or to a
+  /// colour).
+  bool get suitsEnds => isDip;
+
   /// The solid colour a dip passes through (ARGB).
   int get dipColor =>
       this == TransitionKind.fadeWhite ? 0xFFFFFFFF : 0xFF000000;
 }
 
+/// Where the custom zoom ends up: a part of the picture with the canvas's
+/// own shape. [left] and [top] are fractions of the canvas, [size] the
+/// part's width (and height) as a fraction of the canvas's: 0.5 is a 2×
+/// zoom. With [matchNext] the next clip plays zoomed in the same way all
+/// through; otherwise it starts at full size.
+class ZoomSpec {
+  const ZoomSpec({
+    this.left = 0.25,
+    this.top = 0.25,
+    this.size = 0.5,
+    this.matchNext = true,
+  });
+
+  final double left;
+  final double top;
+  final double size;
+  final bool matchNext;
+
+  static const full = ZoomSpec(left: 0, top: 0, size: 1, matchNext: false);
+
+  /// The tightest zoom allowed (10×).
+  static const minSize = 0.1;
+
+  bool get isFull => size >= 0.9995;
+
+  /// Kept inside the canvas.
+  ZoomSpec normalized() {
+    final s = size.clamp(minSize, 1.0);
+    return ZoomSpec(
+      left: left.clamp(0.0, 1.0 - s),
+      top: top.clamp(0.0, 1.0 - s),
+      size: s,
+      matchNext: matchNext,
+    );
+  }
+
+  ZoomSpec copyWith({
+    double? left,
+    double? top,
+    double? size,
+    bool? matchNext,
+  }) => ZoomSpec(
+    left: left ?? this.left,
+    top: top ?? this.top,
+    size: size ?? this.size,
+    matchNext: matchNext ?? this.matchNext,
+  );
+
+  /// Part of the way ([t], 0–1) from [a] to [b].
+  static ZoomSpec lerp(ZoomSpec a, ZoomSpec b, double t) => ZoomSpec(
+    left: a.left + (b.left - a.left) * t,
+    top: a.top + (b.top - a.top) * t,
+    size: a.size + (b.size - a.size) * t,
+    matchNext: b.matchNext,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ZoomSpec &&
+      other.left == left &&
+      other.top == top &&
+      other.size == size &&
+      other.matchNext == matchNext;
+
+  @override
+  int get hashCode => Object.hash(left, top, size, matchNext);
+
+  Map<String, Object?> toJson() => {
+    'left': left,
+    'top': top,
+    'size': size,
+    'matchNext': matchNext,
+  };
+
+  static ZoomSpec? fromJson(Object? json) {
+    if (json is! Map) return null;
+    double d(String k, double v) => (json[k] as num?)?.toDouble() ?? v;
+    return ZoomSpec(
+      left: d('left', 0.25),
+      top: d('top', 0.25),
+      size: d('size', 0.5),
+      matchNext: json['matchNext'] as bool? ?? true,
+    ).normalized();
+  }
+}
+
 /// A transition into the next clip. Clips overlap by [durationUs] while it
 /// plays, so the video gets that much shorter (as in most phone editors).
+/// The custom zoom ([TransitionKind.zoomCut]) is different: no overlap, and
+/// [durationUs] is how long the zoom in takes (up to the whole clip).
+/// Before the first clip and after the last, a transition is a fade from or
+/// to a colour (see [Project.opening]).
 class TransitionSpec {
-  const TransitionSpec(this.kind, {this.durationUs = 500000});
+  const TransitionSpec(this.kind, {this.durationUs = 500000, this.zoom});
 
   final TransitionKind kind;
   final int durationUs;
 
+  /// Where the custom zoom ends up (only for [TransitionKind.zoomCut]).
+  final ZoomSpec? zoom;
+
   static const maxUs = 3000000;
 
-  TransitionSpec copyWith({TransitionKind? kind, int? durationUs}) =>
-      TransitionSpec(
-        kind ?? this.kind,
-        durationUs: durationUs ?? this.durationUs,
-      );
+  /// The custom zoom's target, or the default one.
+  ZoomSpec get zoomOrDefault => zoom ?? const ZoomSpec();
+
+  TransitionSpec copyWith({
+    TransitionKind? kind,
+    int? durationUs,
+    ZoomSpec? zoom,
+  }) => TransitionSpec(
+    kind ?? this.kind,
+    durationUs: durationUs ?? this.durationUs,
+    zoom: zoom ?? this.zoom,
+  );
 
   @override
   bool operator ==(Object other) =>
       other is TransitionSpec &&
       other.kind == kind &&
-      other.durationUs == durationUs;
+      other.durationUs == durationUs &&
+      other.zoom == zoom;
 
   @override
-  int get hashCode => Object.hash(kind, durationUs);
+  int get hashCode => Object.hash(kind, durationUs, zoom);
 
   Map<String, Object?> toJson() => {
     'kind': kind.name,
     'durationUs': durationUs,
+    if (zoom != null) 'zoom': zoom!.toJson(),
   };
 
   static TransitionSpec? fromJson(Object? json) {
@@ -408,6 +522,7 @@ class TransitionSpec {
     return TransitionSpec(
       kind,
       durationUs: (json['durationUs'] as num?)?.toInt() ?? 500000,
+      zoom: ZoomSpec.fromJson(json['zoom']),
     );
   }
 }

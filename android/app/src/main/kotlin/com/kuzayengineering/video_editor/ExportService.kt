@@ -38,6 +38,8 @@ data class ExportRequest(
     val audioTracks: List<List<Segment>>,
     val texts: List<TextLayer>,
     val dips: List<Dip>,
+    /** The custom zooms, in timeline time. */
+    val zooms: List<ZoomSpan> = emptyList(),
     val blends: BlendInput?,
     val pips: List<PipLayer>,
     /** If blending the transitions fails: the same video with every
@@ -76,6 +78,7 @@ data class ExportRequest(
             texts = @Suppress("UNCHECKED_CAST") (m["texts"] as List<Map<String, Any?>>?)
                 ?.map { TextLayer.from(it) } ?: emptyList(),
             dips = (m["dips"] as List<*>?)?.map { Dip.from(it as Map<*, *>) } ?: emptyList(),
+            zooms = (m["zooms"] as List<*>?)?.map { ZoomSpan.from(it as Map<*, *>) } ?: emptyList(),
             blends = BlendInput.from(m),
             pips = PipLayer.listFrom(m),
             fallbackSegments = @Suppress("UNCHECKED_CAST") (m["fallbackSegments"] as List<Map<String, Any?>>?)
@@ -191,6 +194,7 @@ object ExportManager {
                 withGain = true,
                 texts = req.texts,
                 dips = req.dips,
+                zooms = req.zooms,
                 blends = req.blends,
                 pips = req.pips,
             )

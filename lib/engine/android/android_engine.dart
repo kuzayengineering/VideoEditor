@@ -117,10 +117,7 @@ class AndroidMediaEngine implements MediaEngine {
         for (final seg in segmentsOf(project, blend: true)) seg.toMap(),
       ],
       ..._blendArgs(blendLayersOf(project)),
-      'dips': [
-        for (final d in dipsOf(project, blend: true))
-          {'startUs': d.startUs, 'durationUs': d.durationUs, 'color': d.color},
-      ],
+      'dips': [for (final d in dipsOf(project, blend: true)) dipMap(d)],
       'width': (w / 2).round() * 2,
       'height': (h / 2).round() * 2,
       'frameRate': project.frameRate.round(),
@@ -445,19 +442,10 @@ class AndroidMediaEngine implements MediaEngine {
         'fallbackSegments': [
           for (final seg in segmentsOf(project)) seg.toMap(),
         ],
-        'fallbackDips': [
-          for (final d in dipsOf(project))
-            {
-              'startUs': d.startUs,
-              'durationUs': d.durationUs,
-              'color': d.color,
-            },
-        ],
+        'fallbackDips': [for (final d in dipsOf(project)) dipMap(d)],
       },
-      'dips': [
-        for (final d in dipsOf(project, blend: true))
-          {'startUs': d.startUs, 'durationUs': d.durationUs, 'color': d.color},
-      ],
+      'dips': [for (final d in dipsOf(project, blend: true)) dipMap(d)],
+      'zooms': [for (final z in project.zoomSpans) zoomSpanMap(z)],
       'texts': textLayersFor(project, request.textImages),
       'audioTracks': [
         // Picture-in-picture clips' own sound.

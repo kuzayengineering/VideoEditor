@@ -73,6 +73,7 @@ void main() {
       startUs: 3 * s,
       durationUs: s,
       color: 0xFF000000,
+      shape: 0,
     ));
     // Android mixes it instead: no dip.
     expect(dipsOf(p, blend: true), isEmpty);
@@ -251,5 +252,104 @@ void main() {
       (c) => c.copyWith(crop: const CropRect(0.1, 0, 1, 1)),
     );
     expect(cropped.speedKey(1), isNot(key));
+  });
+
+  group('fades at the start and end', () {
+    test('are kept, limited to their clips, and saved', () {
+      var p = three()
+          .setTransition(
+            -1,
+            const TransitionSpec(TransitionKind.fadeBlack, durationUs: 2 * s),
+          )
+          .setTransition(
+            2,
+            const TransitionSpec(TransitionKind.fadeWhite, durationUs: 9 * s),
+          );
+      expect(p.opening?.kind, TransitionKind.fadeBlack);
+      expect(p.openingUs, 2 * s);
+      // At most the last clip (4 s).
+      expect(p.closingUs, 4 * s);
+      // The video keeps its length.
+      expect(p.durationUs, 12 * s);
+      final dips = dipsOf(p, blend: true);
+      expect(dips.map((d) => (d.startUs, d.durationUs, d.shape)), [
+        (0, 2 * s, 1),
+        (8 * s, 4 * s, 2),
+      ]);
+      expect(dipAmount(dips[0], 0), 1);
+      expect(dipAmount(dips[0], s), closeTo(0.5, 1e-9));
+      expect(dipAmount(dips[1], 10 * s), closeTo(0.5, 1e-9));
+      final back = Project.fromJson(
+        jsonDecode(jsonEncode(p.toJson())) as Map<String, Object?>,
+      );
+      expect(back.opening, p.opening);
+      expect(back.closing, p.closing);
+      expect(back.copyWith(name: 'n').closing, p.closing);
+    });
+
+    test('only fades through a colour are allowed', () {
+      final p = three().setTransition(
+        -1,
+        const TransitionSpec(TransitionKind.fade),
+      );
+      expect(p.opening, isNull);
+      final q = three()
+          .setTransition(2, const TransitionSpec(TransitionKind.fadeBlack))
+          .setTransition(2, null);
+      expect(q.closing, isNull);
+    });
+  });
+
+  group('custom zoom', () {
+    const zoom = ZoomSpec(left: 0.5, top: 0.5, size: 0.5);
+    Project zoomed({bool match = true, int seconds = 3}) =>
+        three().setTransition(
+          0,
+          TransitionSpec(
+            TransitionKind.zoomCut,
+            durationUs: seconds * s,
+            zoom: zoom.copyWith(matchNext: match),
+          ),
+        );
+
+    test('does not overlap the clips', () {
+      final p = zoomed();
+      expect(p.transitionUsAfter(0), 0);
+      expect(p.durationUs, 12 * s);
+      expect(p.zoomUsAfter(0), 3 * s);
+      // Up to the whole clip.
+      expect(zoomed(seconds: 99).zoomUsAfter(0), 4 * s);
+      expect(dipsOf(p), isEmpty);
+    });
+
+    test('zooms in over the end of the clip; the next clip stays zoomed', () {
+      final p = zoomed();
+      expect(p.zoomAt(500000), isNull);
+      final mid = p.zoomAt(2500000)!;
+      expect(mid.size, closeTo(0.75, 1e-9));
+      expect(mid.left, closeTo(0.25, 1e-9));
+      // The next clip, all through.
+      expect(p.zoomAt(4 * s), zoom);
+      expect(p.zoomAt(8 * s - 1), zoom);
+      // The third clip isn't.
+      expect(p.zoomAt(8 * s), isNull);
+    });
+
+    test('without matching, the next clip is at full size', () {
+      final p = zoomed(match: false);
+      expect(p.zoomAt(3999999)!.size, lessThan(0.51));
+      expect(p.zoomAt(4 * s), isNull);
+    });
+
+    test('is saved', () {
+      final p = zoomed();
+      final back = Project.fromJson(
+        jsonDecode(jsonEncode(p.toJson())) as Map<String, Object?>,
+      );
+      expect(
+        back.mainTrack.clips[0].transition,
+        p.mainTrack.clips[0].transition,
+      );
+    });
   });
 }

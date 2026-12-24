@@ -1749,6 +1749,84 @@ void main() {
             final (_, c) = await run(k, 'tr_${k.name}');
             expect(c.actualFrames, 90, reason: k.name);
           }
+
+          // Fades at the very start and end, and the custom zoom: a clip
+          // whose right half is blue zooms into it, and the next clip
+          // (red) stays zoomed in the same way.
+          final split = '${dir.path}/split.mp4';
+          await _run([
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=red:s=640x360:r=30:d=2,'
+                'drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            split,
+          ]);
+          final si = await _probe(split);
+          final ends = Project.empty(id: 'z', frameRate: 30)
+              .insertMedia([clipFor(split, si), clipFor(red, ri)])
+              .setTransition(
+                0,
+                const TransitionSpec(
+                  TransitionKind.zoomCut,
+                  durationUs: 1000000,
+                  zoom: ZoomSpec(left: 0.5, top: 0.25, size: 0.5),
+                ),
+              )
+              .setTransition(
+                -1,
+                const TransitionSpec(
+                  TransitionKind.fadeWhite,
+                  durationUs: 500000,
+                ),
+              )
+              .setTransition(
+                1,
+                const TransitionSpec(
+                  TransitionKind.fadeBlack,
+                  durationUs: 500000,
+                ),
+              );
+          expect(ends.durationUs, 4000000); // no overlap
+          final endsOut = '${dir.path}/ends.mp4';
+          final endsPlan = buildExportPlan(
+            project: ends,
+            settings: const ExportSettings(resolution: ExportResolution.p720)
+                .copyWith(
+                  dynamicRange: DynamicRange.sdr,
+                  codec: VideoCodec.h264,
+                  frameRate: 30,
+                ),
+            encoder: VideoEncoder.h264Candidates.firstWhere(
+              (e) => e.name == 'libx264',
+            ),
+            outputPath: endsOut,
+          );
+          final er = await Process.run('ffmpeg', endsPlan.args);
+          expect(er.exitCode, 0, reason: '${er.stderr}');
+          expect(endsPlan.expectedFrames, 120);
+          final first = await rgbAt(endsOut, 0);
+          expect(
+            first.every((c) => c > 200),
+            isTrue,
+            reason: '$first',
+          ); // white
+          final before = await rgbAt(endsOut, 0.8);
+          // Half red, half blue before the zoom.
+          expect(before[0], inInclusiveRange(70, 190), reason: '$before');
+          final zoomed = await rgbAt(endsOut, 1.95);
+          expect(zoomed[2], greaterThan(200), reason: '$zoomed'); // all blue
+          expect(zoomed[0], lessThan(60), reason: '$zoomed');
+          final next = await rgbAt(endsOut, 2.5);
+          expect(next[0], greaterThan(200), reason: '$next'); // red
+          final last = await rgbAt(endsOut, 3.95);
+          expect(last.reduce((x, y) => x + y), lessThan(40), reason: '$last');
         },
       );
 

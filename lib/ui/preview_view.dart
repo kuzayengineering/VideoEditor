@@ -79,8 +79,9 @@ class PreviewView extends StatelessWidget {
           transitionFiles: controller.transitionFiles,
           blend: controller.previewBlendsTransitions,
         )) {
-          if (t >= d.startUs && t < d.startUs + d.durationUs) {
-            dip = 1 - ((t - d.startUs) / d.durationUs * 2 - 1).abs();
+          final amount = dipAmount(d, t);
+          if (amount > 0) {
+            dip = amount;
             dipColor = Color(d.color);
           }
         }
@@ -160,14 +161,19 @@ class PreviewView extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      content,
-                      if (pipPlayers != null && pipGestures != null)
-                        PipOverlayView(
-                          controller: controller,
-                          players: pipPlayers!,
-                          gestures: pipGestures!,
-                          thumbnails: thumbnails,
-                        ),
+                      _Zoomed(
+                        zoom: project.zoomAt(t),
+                        children: [
+                          content,
+                          if (pipPlayers != null && pipGestures != null)
+                            PipOverlayView(
+                              controller: controller,
+                              players: pipPlayers!,
+                              gestures: pipGestures!,
+                              thumbnails: thumbnails,
+                            ),
+                        ],
+                      ),
                       if (dip > 0.001)
                         IgnorePointer(
                           child: ColoredBox(
@@ -673,5 +679,57 @@ class _HoldToCompareState extends State<_HoldToCompare> {
     onPointerUp: (_) => _end(),
     onPointerCancel: (_) => _end(),
     child: widget.child,
+  );
+}
+
+/// The picture zoomed into part of itself (the custom zoom transition), as
+/// the export does: [zoom] is the part of the canvas shown, null for all.
+class _Zoomed extends StatelessWidget {
+  const _Zoomed({required this.zoom, required this.children});
+
+  final ZoomSpec? zoom;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final z = zoom;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final k = z == null ? 1.0 : 1 / z.size;
+        final dx = z == null ? 0.0 : -z.left * box.maxWidth * k;
+        final dy = z == null ? 0.0 : -z.top * box.maxHeight * k;
+        // The same widgets whether zoomed or not, so the video view is
+        // never rebuilt.
+        return Transform(
+          transform: Matrix4.identity()
+            ..translateByDouble(dx, dy, 0, 1)
+            ..scaleByDouble(k, k, 1, 1),
+          child: Stack(fit: StackFit.expand, children: children),
+        );
+      },
+    );
+  }
+}
+
+/// A still [picture] of [placement]'s clip with its turn, crop, bars and
+/// background, as the video shows it (for pickers such as the zoom).
+class LookStill extends StatelessWidget {
+  const LookStill({
+    super.key,
+    required this.project,
+    required this.placement,
+    required this.picture,
+  });
+
+  final Project project;
+  final ClipPlacement placement;
+  final Widget picture;
+
+  @override
+  Widget build(BuildContext context) => _LookPreview(
+    project: project,
+    placement: placement,
+    player: picture,
+    thumbnails: null,
   );
 }

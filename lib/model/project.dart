@@ -212,6 +212,8 @@ class Project {
     this.background = BackgroundFill.black,
     this.textTracks = const [],
     this.overlayTracks = const [],
+    this.opening,
+    this.closing,
   });
 
   /// Creates an empty project.
@@ -253,6 +255,13 @@ class Project {
   /// Picture-in-picture videos. Later tracks draw on top of earlier ones
   /// (and text draws on top of all of them).
   final List<Track> overlayTracks;
+
+  /// A fade in from black or white at the very start ("through black" or
+  /// "through white" kinds only), or null.
+  final TransitionSpec? opening;
+
+  /// A fade out to black or white at the very end, or null.
+  final TransitionSpec? closing;
 
   List<Track> get tracks => [
     mainTrack,
@@ -308,12 +317,80 @@ class Project {
     final clips = mainTrack.clips;
     if (index < 0 || index >= clips.length - 1) return 0;
     final t = clips[index].transition;
-    if (t == null) return 0;
+    if (t == null || t.kind.isZoomCut) return 0;
     final a = clips[index].durationUs, b = clips[index + 1].durationUs;
     final limit = math.min(t.durationUs, math.min(a, b) ~/ 2);
     final frames = (limit * frameRate / usPerSecond).floor();
     return frames <= 0 ? 0 : frameStartUs(frames, frameRate);
   }
+
+  /// How long the custom zoom after main clip [index] takes: up to the
+  /// whole clip, in whole frames (0 if it has none or no next clip).
+  int zoomUsAfter(int index) {
+    final clips = mainTrack.clips;
+    if (index < 0 || index >= clips.length - 1) return 0;
+    final t = clips[index].transition;
+    if (t == null || !t.kind.isZoomCut) return 0;
+    return _wholeFrames(math.min(t.durationUs, clips[index].durationUs));
+  }
+
+  int _wholeFrames(int us) {
+    final frames = (us * frameRate / usPerSecond).floor();
+    return frames <= 0 ? 0 : frameStartUs(frames, frameRate);
+  }
+
+  /// How long the fade in at the start lasts (at most the first clip).
+  int get openingUs {
+    final o = opening;
+    final clips = mainTrack.clips;
+    if (o == null || clips.isEmpty) return 0;
+    return _wholeFrames(math.min(o.durationUs, clips.first.durationUs));
+  }
+
+  /// How long the fade out at the end lasts (at most the last clip).
+  int get closingUs {
+    final c = closing;
+    final clips = mainTrack.clips;
+    if (c == null || clips.isEmpty) return 0;
+    return _wholeFrames(math.min(c.durationUs, clips.last.durationUs));
+  }
+
+  /// The picture's zoom over time from custom zooms: each piece goes from
+  /// [from] to [to] (the part of the canvas shown) between its times.
+  List<ZoomSpan> get zoomSpans {
+    final ps = placementsOn(mainTrack);
+    final clips = mainTrack.clips;
+    final spans = <ZoomSpan>[];
+    var base = ZoomSpec.full;
+    for (var i = 0; i < ps.length; i++) {
+      final p = ps[i];
+      final z = zoomUsAfter(i);
+      final target = z > 0 ? clips[i].transition!.zoomOrDefault : null;
+      final rampStart = p.endUs - z;
+      if (!base.isFull && rampStart > p.startUs) {
+        spans.add((startUs: p.startUs, endUs: rampStart, from: base, to: base));
+      }
+      if (target != null) {
+        spans.add((startUs: rampStart, endUs: p.endUs, from: base, to: target));
+        base = target.matchNext ? target : ZoomSpec.full;
+      } else {
+        base = ZoomSpec.full;
+      }
+    }
+    return spans;
+  }
+
+  /// The part of the canvas shown at [timeUs] (custom zooms), or null for
+  /// the whole picture.
+  ZoomSpec? zoomAt(int timeUs) => zoomFrom(zoomSpans, timeUs);
+
+  /// Sets (or removes) the fade in at the start.
+  Project setOpening(TransitionSpec? spec) =>
+      Project.fromJson({...toJson(), 'opening': spec?.toJson()});
+
+  /// Sets (or removes) the fade out at the end.
+  Project setClosing(TransitionSpec? spec) =>
+      Project.fromJson({...toJson(), 'closing': spec?.toJson()});
 
   /// The transition playing at [timeUs], if any: which clip it follows,
   /// when it starts, and how long it lasts.
@@ -429,8 +506,26 @@ class Project {
     return jsonEncode(j).hashCode.toUnsigned(32).toRadixString(16);
   }
 
+  /// The transition after main clip [index]: -1 is the fade in at the very
+  /// start and the last clip's index the fade out at the very end.
+  TransitionSpec? transitionAfter(int index) {
+    final clips = mainTrack.clips;
+    if (index == -1) return opening;
+    if (clips.isNotEmpty && index == clips.length - 1) return closing;
+    if (index < 0 || index >= clips.length) return null;
+    return clips[index].transition;
+  }
+
   /// Sets (or removes, with null) the transition after main clip [index].
+  /// -1 sets the fade in at the very start, and the last clip's index the
+  /// fade out at the end (fades through a colour only).
   Project setTransition(int index, TransitionSpec? spec) {
+    final n = mainTrack.clips.length;
+    if (index == -1 || (n > 0 && index == n - 1)) {
+      if (spec != null && !spec.kind.suitsEnds) return this;
+      if (transitionAfter(index) == spec) return this;
+      return index == -1 ? setOpening(spec) : setClosing(spec);
+    }
     if (index < 0 || index >= mainTrack.clips.length - 1) return this;
     final clip = mainTrack.clips[index];
     if (clip.transition == spec) return this;
@@ -505,6 +600,8 @@ class Project {
     background: background ?? this.background,
     textTracks: textTracks ?? this.textTracks,
     overlayTracks: overlayTracks ?? this.overlayTracks,
+    opening: opening,
+    closing: closing,
   );
 
   /// Changes the frame's shape. Clips set to fill the frame are cut again
@@ -1110,6 +1207,8 @@ class Project {
     'textTracks': [for (final t in textTracks) t.toJson()],
     if (overlayTracks.isNotEmpty)
       'overlayTracks': [for (final t in overlayTracks) t.toJson()],
+    if (opening != null) 'opening': opening!.toJson(),
+    if (closing != null) 'closing': closing!.toJson(),
   };
 
   factory Project.fromJson(Map<String, Object?> json) {
@@ -1144,8 +1243,33 @@ class Project {
         for (final t in json['overlayTracks'] as List? ?? const [])
           Track.fromJson((t as Map).cast<String, Object?>()),
       ]),
+      opening: _endFade(json['opening']),
+      closing: _endFade(json['closing']),
     );
   }
+
+  /// Only fades through a colour are kept at the ends.
+  static TransitionSpec? _endFade(Object? json) {
+    final t = TransitionSpec.fromJson(json);
+    return t != null && t.kind.suitsEnds ? t : null;
+  }
+}
+
+/// A piece of the custom zooms over time (see [Project.zoomSpans]).
+typedef ZoomSpan = ({int startUs, int endUs, ZoomSpec from, ZoomSpec to});
+
+/// The part of the canvas shown at [timeUs] by [spans], or null for the
+/// whole picture. The zoom eases in and out.
+ZoomSpec? zoomFrom(List<ZoomSpan> spans, int timeUs) {
+  for (final z in spans) {
+    if (timeUs < z.startUs || timeUs >= z.endUs) continue;
+    final len = z.endUs - z.startUs;
+    final t = len <= 0 ? 1.0 : (timeUs - z.startUs) / len;
+    final e = t * t * (3 - 2 * t);
+    final r = ZoomSpec.lerp(z.from, z.to, e);
+    return r.isFull ? null : r;
+  }
+  return null;
 }
 
 /// Where the playhead goes when clip [deletedId] is removed ([before] →

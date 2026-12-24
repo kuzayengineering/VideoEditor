@@ -136,12 +136,30 @@ private class AnimatedTextOverlay(private val t: TextLayer) : PictureOverlay() {
 }
 
 /** Where a dip through black (or white) happens on the timeline. */
-data class Dip(val startUs: Long, val durationUs: Long, val color: Int = android.graphics.Color.BLACK) {
+data class Dip(
+    val startUs: Long,
+    val durationUs: Long,
+    val color: Int = android.graphics.Color.BLACK,
+    /** 0: to the colour and back; 1: from it (the start); 2: to it (the end). */
+    val shape: Int = 0,
+) {
+    /** How much of the colour covers the picture at [timeUs] (0 to 1). */
+    fun amountAt(timeUs: Long): Float {
+        if (timeUs < startUs || timeUs >= startUs + durationUs || durationUs <= 0) return 0f
+        val p = (timeUs - startUs).toFloat() / durationUs
+        return when (shape) {
+            1 -> 1f - p
+            2 -> p
+            else -> 1f - kotlin.math.abs(2f * p - 1f)
+        }
+    }
+
     companion object {
         fun from(m: Map<*, *>) = Dip(
             (m["startUs"] as Number).toLong(),
             (m["durationUs"] as Number).toLong(),
             (m["color"] as Number?)?.toInt() ?: android.graphics.Color.BLACK,
+            (m["shape"] as Number?)?.toInt() ?: 0,
         )
     }
 }
@@ -176,10 +194,8 @@ private class DipOverlay(private val dips: List<Dip>) : PictureOverlay() {
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
         var alpha = 0f
         for (d in dips) {
-            if (presentationTimeUs >= d.startUs && presentationTimeUs < d.startUs + d.durationUs) {
-                val p = (presentationTimeUs - d.startUs).toFloat() / d.durationUs
-                alpha = 1f - kotlin.math.abs(2f * p - 1f)
-            }
+            val a = d.amountAt(presentationTimeUs)
+            if (a > 0f) alpha = a
         }
         return StaticOverlaySettings.Builder()
             .setAlphaScale(alpha)

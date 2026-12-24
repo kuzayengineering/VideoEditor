@@ -1499,14 +1499,8 @@ class _EditorScreenState extends State<_Editor>
           final i = c.project.mainTrack.clips.indexWhere(
             (x) => x.id == sel.clip.id,
           );
-          if (i >= 0 && i + 1 < c.project.mainTrack.clips.length) {
-            showTransitionSheet(context, c, _engine, i);
-          } else {
-            _toast(
-              'Transitions go between two clips: pick a clip that has '
-              'another one after it.',
-            );
-          }
+          // (The last clip's: the fade out at the very end.)
+          if (i >= 0) showTransitionSheet(context, c, _engine, i);
         },
       ),
       EditorTool(

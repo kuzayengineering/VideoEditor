@@ -32,8 +32,15 @@ class TimelineView extends StatefulWidget {
   });
 
   /// Called when the button between main clip [index] and the next is
-  /// tapped (opens the transition picker).
+  /// tapped (opens the transition picker). -1 is the button at the very
+  /// start, and the last clip's index the one at the very end (fades from
+  /// and to a colour).
   final void Function(int index)? onTransitionTap;
+
+  /// Where the start and end buttons sit: the first clip's start and the
+  /// last clip's end.
+  static int endButtonTime(List<ClipPlacement> main, {required bool end}) =>
+      end ? main.last.endUs : main.first.startUs;
 
   /// Where the transition button for the cut after main clip [index] sits.
   static double transitionButtonTime(
@@ -367,9 +374,17 @@ class _TimelineViewState extends State<TimelineView> {
   void _onTapUp(TapUpDetails d, double width) {
     // The small buttons between clips come first.
     final project = c.project;
-    if (widget.onTransitionTap != null && project.mainTrack.clips.length > 1) {
+    if (widget.onTransitionTap != null && project.mainTrack.clips.isNotEmpty) {
       final main = project.placementsOn(project.mainTrack);
       final y = TimelineView.mainTrackTop + TimelineView.mainTrackHeight / 2;
+      for (final end in [false, true]) {
+        final x = _xAtTime(TimelineView.endButtonTime(main, end: end), width);
+        if ((d.localPosition - Offset(x, y)).distance <=
+            TimelineView.transitionButtonSize * 0.8) {
+          widget.onTransitionTap!(end ? main.length - 1 : -1);
+          return;
+        }
+      }
       for (var i = 0; i + 1 < main.length; i++) {
         final x = _xAtTime(
           TimelineView.transitionButtonTime(project, main, i).round(),
@@ -545,27 +560,13 @@ class _TimelinePainter extends CustomPainter {
   /// transition's symbol (on a highlighted band showing the overlap).
   void _paintTransitionButtons(Canvas canvas, Size size) {
     final main = project.placementsOn(project.mainTrack);
-    if (main.length < 2) return;
+    if (main.isEmpty) return;
     final top = TimelineView.mainTrackTop;
     final height = TimelineView.mainTrackHeight;
     final cy = top + height / 2;
     const s = TimelineView.transitionButtonSize;
-    for (var i = 0; i + 1 < main.length; i++) {
-      final kind = main[i].clip.transition?.kind;
-      final d = project.transitionUsAfter(i);
-      if (d > 0) {
-        final x0 = _x(main[i + 1].startUs, size);
-        final x1 = _x(main[i + 1].startUs + d, size);
-        canvas.drawRect(
-          Rect.fromLTRB(x0, top, x1, top + height),
-          Paint()..color = colors.primary.withValues(alpha: 0.25),
-        );
-      }
-      final x = _x(
-        TimelineView.transitionButtonTime(project, main, i).round(),
-        size,
-      );
-      if (x < -s || x > size.width + s) continue;
+    void button(double x, TransitionKind? kind) {
+      if (x < -s || x > size.width + s) return;
       final r = RRect.fromRectAndRadius(
         Rect.fromCenter(center: Offset(x, cy), width: s, height: s),
         const Radius.circular(5),
@@ -588,6 +589,71 @@ class _TimelinePainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset(x - tp.width / 2, cy - tp.height / 2));
+    }
+
+    // The fades at the very start and end (a band shows how long they last).
+    final open = project.openingUs, close = project.closingUs;
+    final band = Paint()..color = colors.primary.withValues(alpha: 0.25);
+    if (open > 0) {
+      canvas.drawRect(
+        Rect.fromLTRB(
+          _x(main.first.startUs, size),
+          top,
+          _x(main.first.startUs + open, size),
+          top + height,
+        ),
+        band,
+      );
+    }
+    if (close > 0) {
+      canvas.drawRect(
+        Rect.fromLTRB(
+          _x(main.last.endUs - close, size),
+          top,
+          _x(main.last.endUs, size),
+          top + height,
+        ),
+        band,
+      );
+    }
+    // A custom zoom: a band over the part of the clip that zooms in.
+    for (var i = 0; i + 1 < main.length; i++) {
+      final z = project.zoomUsAfter(i);
+      if (z <= 0) continue;
+      canvas.drawRect(
+        Rect.fromLTRB(
+          _x(main[i].endUs - z, size),
+          top + height - 6,
+          _x(main[i].endUs, size),
+          top + height,
+        ),
+        Paint()..color = colors.primary.withValues(alpha: 0.8),
+      );
+    }
+    button(
+      _x(TimelineView.endButtonTime(main, end: false), size),
+      project.opening?.kind,
+    );
+    button(
+      _x(TimelineView.endButtonTime(main, end: true), size),
+      project.closing?.kind,
+    );
+    if (main.length < 2) return;
+    for (var i = 0; i + 1 < main.length; i++) {
+      final kind = main[i].clip.transition?.kind;
+      final d = project.transitionUsAfter(i);
+      if (d > 0) {
+        final x0 = _x(main[i + 1].startUs, size);
+        final x1 = _x(main[i + 1].startUs + d, size);
+        canvas.drawRect(
+          Rect.fromLTRB(x0, top, x1, top + height),
+          Paint()..color = colors.primary.withValues(alpha: 0.25),
+        );
+      }
+      button(
+        _x(TimelineView.transitionButtonTime(project, main, i).round(), size),
+        kind,
+      );
     }
   }
 

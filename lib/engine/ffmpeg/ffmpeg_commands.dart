@@ -766,10 +766,26 @@ FfmpegExportPlan buildExportPlan({
       'tpad=stop_mode=clone:stop_duration=1',
       'trim=end_frame=$frames',
       'setpts=N/($fpsText)/TB',
+      ?_zoomFilter(
+        project,
+        project.mainTrack.clips.indexOf(c),
+        dipHead[i] / fps,
+        w,
+        h,
+        fpsText,
+      ),
       if (dipHead[i] > 0)
         'fade=t=in:st=0:d=${_f(dipHead[i] / fps)}:color=${dipHeadColor[i]}',
       if (dipTail[i] > 0)
         'fade=t=out:st=${_f((frames - dipTail[i]) / fps)}:d=${_f(dipTail[i] / fps)}:color=${dipTailColor[i]}',
+      // The fades at the very start and end (the clips keep their length).
+      if (i == 0 && project.openingUs > 0)
+        'fade=t=in:st=0:d=${_f(project.openingUs / usPerSecond)}:'
+            'color=${project.opening!.kind == TransitionKind.fadeWhite ? white : 'black'}',
+      if (i == clips.length - 1 && project.closingUs > 0)
+        'fade=t=out:st=${_f(math.max(0, frames / fps - project.closingUs / usPerSecond))}:'
+            'd=${_f(project.closingUs / usPerSecond)}:'
+            'color=${project.closing!.kind == TransitionKind.fadeWhite ? white : 'black'}',
     ];
     final tail = "${tailSteps.join(',')}[v$i]";
     final fit =
@@ -1344,4 +1360,53 @@ String? locationFromProbeJson(String json) {
     }
   } catch (_) {}
   return null;
+}
+
+/// FFmpeg's zoompan for main clip [mainIndex]'s part of the custom zooms
+/// (see [Project.zoomSpans]), or null if it isn't zoomed. [skipSeconds] is
+/// how much of the clip's start was cut off (by a dip). Each frame's time
+/// on the timeline picks its zoom, with the same easing as the phone.
+String? _zoomFilter(
+  Project project,
+  int mainIndex,
+  double skipSeconds,
+  int w,
+  int h,
+  String fpsText,
+) {
+  if (mainIndex < 0) return null;
+  final placements = project.placementsOn(project.mainTrack);
+  if (mainIndex >= placements.length) return null;
+  final p = placements[mainIndex];
+  final spans = [
+    for (final z in project.zoomSpans)
+      if (z.endUs > p.startUs && z.startUs < p.endUs) z,
+  ];
+  if (spans.isEmpty) return null;
+  String n(double v) => v.toStringAsFixed(6);
+  // The frame's time on the timeline, in seconds.
+  final t = '(${n(p.startUs / usPerSecond + skipSeconds)}+on/($fpsText))';
+  // [whole] outside the zooms (the whole picture: size 1 at the top left).
+  String piecewise(double Function(ZoomSpec) field, String whole) {
+    var expr = whole;
+    for (final z in spans.reversed) {
+      final a = z.startUs / usPerSecond, b = z.endUs / usPerSecond;
+      final from = field(z.from), to = field(z.to);
+      final String value;
+      if ((to - from).abs() < 1e-9) {
+        value = n(from);
+      } else {
+        final x = 'clip(($t-${n(a)})/${n(b - a)},0,1)';
+        value = '(${n(from)}+${n(to - from)}*$x*$x*(3-2*$x))';
+      }
+      expr = 'if(between($t,${n(a)},${n(b)}),$value,$expr)';
+    }
+    return expr;
+  }
+
+  final size = piecewise((z) => z.size, '1');
+  final left = piecewise((z) => z.left, '0');
+  final top = piecewise((z) => z.top, '0');
+  return "zoompan=z='1/($size)':x='iw*($left)':y='ih*($top)':d=1:"
+      's=${w}x$h:fps=$fpsText';
 }

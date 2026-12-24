@@ -9,10 +9,12 @@ import 'package:flutter/services.dart';
 
 import '../engine/media_engine.dart';
 import '../model/project.dart';
+import '../model/timecode.dart';
 import '../model/transition_math.dart';
 import '../app_settings.dart';
 import 'editor_controller.dart';
 import 'tool_panel.dart';
+import 'zoom_pick_screen.dart';
 
 /// The small icon on the timeline's transition button.
 IconData transitionIcon(TransitionKind? k) {
@@ -36,6 +38,7 @@ IconData transitionIcon(TransitionKind? k) {
     TransitionKind.dissolve => Icons.grain,
     TransitionKind.pixelize => Icons.grid_on,
     TransitionKind.zoom => Icons.zoom_in,
+    TransitionKind.zoomCut => Icons.center_focus_strong,
     TransitionKind.slideLeft ||
     TransitionKind.coverLeft ||
     TransitionKind.revealLeft ||
@@ -73,7 +76,8 @@ IconData transitionIcon(TransitionKind? k) {
 }
 
 /// Choose how main clip [index] changes into the next one. Opens below the
-/// video, and plays the cut each time a type is picked.
+/// video, and plays the cut each time a type is picked. -1 is the fade in
+/// at the very start, the last clip's index the fade out at the end.
 Future<void> showTransitionSheet(
   BuildContext context,
   EditorController c,
@@ -83,16 +87,25 @@ Future<void> showTransitionSheet(
   c.pause();
   return showToolPanel(
     context,
-    title: 'Transition',
+    title: index == -1
+        ? 'Fade in at the start'
+        : index == c.project.mainTrack.clips.length - 1
+        ? 'Fade out at the end'
+        : 'Transition',
     scrollable: false,
-    builder: (context) => _TransitionPanel(c: c, index: index),
+    builder: (context) => _TransitionPanel(c: c, engine: engine, index: index),
   );
 }
 
 class _TransitionPanel extends StatefulWidget {
-  const _TransitionPanel({required this.c, required this.index});
+  const _TransitionPanel({
+    required this.c,
+    required this.engine,
+    required this.index,
+  });
 
   final EditorController c;
+  final MediaEngine engine;
   final int index;
 
   @override
@@ -111,9 +124,37 @@ class _TransitionPanelState extends State<_TransitionPanel>
   bool _playWhenReady = false;
 
   EditorController get c => widget.c;
-  TransitionSpec? get _current {
+  TransitionSpec? get _current => c.project.transitionAfter(widget.index);
+
+  /// The fade in at the start (-1) or out at the end (the last clip).
+  bool get _isEnd =>
+      widget.index == -1 ||
+      widget.index == c.project.mainTrack.clips.length - 1;
+
+  /// How long it really lasts (its length, kept within its clips).
+  int get _effectiveUs {
+    final p = c.project;
+    if (widget.index == -1) return p.openingUs;
+    if (_isEnd) return p.closingUs;
+    final cur = _current;
+    if (cur != null && cur.kind.isZoomCut) return p.zoomUsAfter(widget.index);
+    return p.transitionUsAfter(widget.index);
+  }
+
+  /// The longest it can be.
+  int get _maxUs {
     final clips = c.project.mainTrack.clips;
-    return widget.index < clips.length ? clips[widget.index].transition : null;
+    if (clips.isEmpty) return TransitionSpec.maxUs;
+    if (widget.index == -1) {
+      return math.min(10 * usPerSecond, clips.first.durationUs);
+    }
+    if (_isEnd) return math.min(10 * usPerSecond, clips.last.durationUs);
+    final cur = _current;
+    // A custom zoom can take the whole clip.
+    if (cur != null && cur.kind.isZoomCut) {
+      return clips[widget.index].durationUs;
+    }
+    return TransitionSpec.maxUs;
   }
 
   @override
@@ -138,11 +179,28 @@ class _TransitionPanelState extends State<_TransitionPanel>
   /// [play], starts once the transition's preview is ready.
   void _loopCut({required bool play}) {
     final placements = c.project.placementsOn(c.project.mainTrack);
-    if (widget.index + 1 >= placements.length) return;
-    final start = placements[widget.index + 1].startUs;
-    final d = c.project.transitionUsAfter(widget.index);
-    final from = math.max(0, start - 700000);
-    c.setCustomLoop((from, start + d + 500000));
+    if (placements.isEmpty) return;
+    final int from, to;
+    if (widget.index == -1) {
+      from = 0;
+      to = math.min(c.project.durationUs, c.project.openingUs + 1000000);
+    } else if (_isEnd) {
+      to = placements.last.endUs;
+      from = math.max(0, to - c.project.closingUs - 1000000);
+    } else if (widget.index + 1 >= placements.length) {
+      return;
+    } else if (_current?.kind.isZoomCut ?? false) {
+      // The whole zoom in, the cut, and a little of the next clip.
+      final cut = placements[widget.index + 1].startUs;
+      from = math.max(0, cut - c.project.zoomUsAfter(widget.index) - 500000);
+      to = math.min(c.project.durationUs, cut + 1500000);
+    } else {
+      final start = placements[widget.index + 1].startUs;
+      final d = c.project.transitionUsAfter(widget.index);
+      from = math.max(0, start - 700000);
+      to = start + d + 500000;
+    }
+    c.setCustomLoop((from, to));
     c.pause();
     c.seek(from, exact: true);
     _playWhenReady = play;
@@ -178,13 +236,69 @@ class _TransitionPanelState extends State<_TransitionPanel>
 
   void _pick(TransitionKind? k) {
     final current = _current;
-    c.setTransition(
-      widget.index,
-      k == null
-          ? null
-          : TransitionSpec(k, durationUs: current?.durationUs ?? 800000),
-    );
+    final TransitionSpec? spec;
+    if (k == null) {
+      spec = null;
+    } else if (k.isZoomCut) {
+      // A slower zoom by default; the zoom picked before is kept.
+      spec = TransitionSpec(
+        k,
+        durationUs: current?.kind.isZoomCut ?? false
+            ? current!.durationUs
+            : 2000000,
+        zoom: current?.zoom ?? const ZoomSpec(),
+      );
+    } else {
+      spec = TransitionSpec(
+        k,
+        durationUs: math.min(
+          current?.durationUs ?? 800000,
+          current?.kind.isZoomCut ?? false ? 800000 : 1 << 40,
+        ),
+      );
+    }
+    c.setTransition(widget.index, spec);
     _loopCut(play: k != null);
+  }
+
+  /// Opens the zoom picker on the last frame of the clip that zooms in.
+  Future<void> _chooseZoom() async {
+    final current = _current;
+    if (current == null || !current.kind.isZoomCut) return;
+    final placements = c.project.placementsOn(c.project.mainTrack);
+    if (widget.index >= placements.length) return;
+    final placement = placements[widget.index];
+    final clip = placement.clip;
+    c.pause();
+    File? frame;
+    if (clip.isMedia) {
+      try {
+        final files = await widget.engine.thumbnails(
+          clip.sourcePath!,
+          clip.media!,
+          [clip.sourceTimeAt(math.max(0, clip.durationUs - c.project.frameUs))],
+          height: 720,
+        );
+        if (files.first != null) frame = File(files.first!);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final picked = await Navigator.of(context).push<ZoomSpec>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => ZoomPickScreen(
+          project: c.project,
+          placement: placement,
+          frame: frame,
+          initial: current.zoomOrDefault,
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final now = _current;
+    if (now == null || !now.kind.isZoomCut) return;
+    c.setTransition(widget.index, now.copyWith(zoom: picked));
+    _loopCut(play: true);
   }
 
   @override
@@ -194,11 +308,27 @@ class _TransitionPanelState extends State<_TransitionPanel>
       listenable: c,
       builder: (context, _) {
         final clips = c.project.mainTrack.clips;
-        if (widget.index >= clips.length - 1) return const SizedBox.shrink();
+        if (clips.isEmpty ||
+            widget.index < -1 ||
+            widget.index > clips.length - 1) {
+          return const SizedBox.shrink();
+        }
         final current = _current;
-        final kinds = TransitionKind.values
-            .where((k) => k.group == _group)
-            .toList();
+        final isEnd = _isEnd;
+        // Only fades through a colour suit the very start and end.
+        final kinds = isEnd
+            ? [TransitionKind.fadeBlack, TransitionKind.fadeWhite]
+            : TransitionKind.values.where((k) => k.group == _group).toList();
+        String label(TransitionKind k) {
+          if (!isEnd) return k.label;
+          final white = k == TransitionKind.fadeWhite;
+          return widget.index == -1
+              ? (white ? 'From white' : 'From black')
+              : (white ? 'To white' : 'To black');
+        }
+
+        final minUs = math.min(200000, _maxUs);
+        final maxUs = _maxUs;
         return Column(
           children: [
             SizedBox(
@@ -217,7 +347,7 @@ class _TransitionPanelState extends State<_TransitionPanel>
                   ),
                   for (final k in kinds)
                     _Tile(
-                      label: k.label,
+                      label: label(k),
                       selected: current?.kind == k,
                       onTap: () => _pick(k),
                       child: _Thumb(kind: k, loop: _loop),
@@ -225,7 +355,7 @@ class _TransitionPanelState extends State<_TransitionPanel>
                 ],
               ),
             ),
-            if (current != null)
+            if (current != null && !isEnd && !current.kind.isZoomCut)
               if (c.liveBlockedReason(c.project) case final why?)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -234,7 +364,7 @@ class _TransitionPanelState extends State<_TransitionPanel>
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
-            if (current != null)
+            if (current != null && maxUs > minUs)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
@@ -242,11 +372,14 @@ class _TransitionPanelState extends State<_TransitionPanel>
                     const Text('Length'),
                     Expanded(
                       child: Slider(
-                        min: 200000,
-                        max: TransitionSpec.maxUs.toDouble(),
-                        divisions: 28,
+                        min: minUs.toDouble(),
+                        max: maxUs.toDouble(),
+                        divisions: ((maxUs - minUs) / 100000).round().clamp(
+                          1,
+                          600,
+                        ),
                         value: current.durationUs
-                            .clamp(200000, TransitionSpec.maxUs)
+                            .clamp(minUs, maxUs)
                             .toDouble(),
                         onChanged: (v) => c.liveEdit(
                           (b) => b.setTransition(
@@ -263,7 +396,7 @@ class _TransitionPanelState extends State<_TransitionPanel>
                     SizedBox(
                       width: 44,
                       child: Text(
-                        '${(c.project.transitionUsAfter(widget.index) / 1000000).toStringAsFixed(1)} s',
+                        '${(_effectiveUs / 1000000).toStringAsFixed(1)} s',
                       ),
                     ),
                   ],
@@ -271,51 +404,81 @@ class _TransitionPanelState extends State<_TransitionPanel>
               )
             else
               const SizedBox(height: 48),
+            if (current != null && current.kind.isZoomCut)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    FilledButton.tonalIcon(
+                      icon: const Icon(Icons.crop_free, size: 18),
+                      label: const Text('Choose zoom'),
+                      onPressed: _chooseZoom,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Next clip zoomed too'),
+                        value: current.zoomOrDefault.matchNext,
+                        onChanged: (v) => c.setTransition(
+                          widget.index,
+                          current.copyWith(
+                            zoom: current.zoomOrDefault.copyWith(matchNext: v),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
                   Expanded(child: _status(context, current)),
-                  TextButton.icon(
-                    icon: const Icon(Icons.done_all, size: 18),
-                    label: const Text('Use for all'),
-                    onPressed: () => c.setAllTransitions(current),
-                  ),
-                ],
-              ),
-            ),
-            const Spacer(),
-            const Divider(height: 1),
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final g in TransitionGroup.values)
-                    InkWell(
-                      onTap: () => setState(() => _group = g),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Center(
-                          child: Text(
-                            g.label.toUpperCase(),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: g == _group
-                                  ? theme.colorScheme.onSurface
-                                  : theme.colorScheme.onSurface.withValues(
-                                      alpha: 0.45,
-                                    ),
-                              fontWeight: g == _group
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ),
+                  if (!isEnd)
+                    TextButton.icon(
+                      icon: const Icon(Icons.done_all, size: 18),
+                      label: const Text('Use for all'),
+                      onPressed: () => c.setAllTransitions(current),
                     ),
                 ],
               ),
             ),
+            const Spacer(),
+            if (!isEnd) const Divider(height: 1),
+            if (!isEnd)
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final g in TransitionGroup.values)
+                      InkWell(
+                        onTap: () => setState(() => _group = g),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Center(
+                            child: Text(
+                              g.label.toUpperCase(),
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: g == _group
+                                    ? theme.colorScheme.onSurface
+                                    : theme.colorScheme.onSurface.withValues(
+                                        alpha: 0.45,
+                                      ),
+                                fontWeight: g == _group
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
           ],
         );
       },
@@ -328,8 +491,34 @@ extension on _TransitionPanelState {
   Widget _status(BuildContext context, TransitionSpec? current) {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall;
+    if (_isEnd) {
+      final start = widget.index == -1;
+      if (current == null) {
+        return Text(
+          start
+              ? 'Pick a fade in from black or white at the very start.'
+              : 'Pick a fade out to black or white at the very end.',
+          style: small,
+        );
+      }
+      return Text(
+        start
+            ? 'The video starts on the colour and fades in. Its length '
+                  'doesn\'t change.'
+            : 'The video fades out to the colour at the end. Its length '
+                  'doesn\'t change.',
+        style: small,
+      );
+    }
     if (current == null) {
       return Text('Pick how this clip changes into the next.', style: small);
+    }
+    if (current.kind.isZoomCut) {
+      return Text(
+        'The clip zooms in to the part you chose, then cuts to the next. '
+        'The clips don\'t overlap, so the video keeps its length.',
+        style: small,
+      );
     }
     final key = c.project.transitionKey(widget.index);
     final error = c.transitionErrors[key];
@@ -580,7 +769,9 @@ class TransitionThumbnails {
       for (var y = 0; y < height; y++) {
         for (var x = 0; x < width; x++) {
           final u = (x + 0.5) / width, v = (y + 0.5) / height;
-          final c = kind.isDip
+          final c = kind.isZoomCut
+              ? _zoomCutPixel(u, v, t)
+              : kind.isDip
               ? dipPixel(
                   u,
                   v,
@@ -617,6 +808,18 @@ class TransitionThumbnails {
       }
     }
     return out;
+  }
+
+  /// The custom zoom's little preview: scene 1 zooms in on the sun, then
+  /// cuts to scene 2 at the same zoom.
+  static Rgb _zoomCutPixel(double u, double v, double t) {
+    const cx = 0.32, cy = 0.42, target = 0.45;
+    final x = (t / 0.75).clamp(0.0, 1.0);
+    final e = x * x * (3 - 2 * x);
+    final size = 1 + (target - 1) * e;
+    final left = (cx - target / 2) * e, top = (cy - target / 2) * e;
+    final su = left + u * size, sv = top + v * size;
+    return t < 0.75 ? _sunset(su, sv) : _sea(su, sv);
   }
 
   /// Sample scene 1: an orange sky with a sun over dark hills.

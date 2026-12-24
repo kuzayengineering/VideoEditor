@@ -106,6 +106,7 @@ object CompositionFactory {
         dips: List<Dip> = emptyList(),
         blends: BlendInput? = null,
         pips: List<PipLayer> = emptyList(),
+        zooms: List<ZoomSpan> = emptyList(),
     ): Composition {
         val items = segments.mapIndexed { i, s ->
             item(s, width, height, maxFrameRate, withGain, trace = if (withGain) i else -1)
@@ -151,14 +152,15 @@ object CompositionFactory {
                 )
             )
         }
-        if (texts.isNotEmpty() || dips.isNotEmpty()) {
-            // Text goes on top of the finished picture, in timeline time.
-            builder.setEffects(
-                Effects(
-                    listOf<AudioProcessor>(),
-                    listOf<Effect>(OverlayEffect(ImmutableList.copyOf(TextOverlays.create(texts, dips)))),
-                )
-            )
+        if (texts.isNotEmpty() || dips.isNotEmpty() || zooms.isNotEmpty()) {
+            // The custom zoom first (the picture only), then text on top
+            // of the finished picture, in timeline time.
+            val video = mutableListOf<Effect>()
+            if (zooms.isNotEmpty()) video += ZoomEffect(zooms)
+            if (texts.isNotEmpty() || dips.isNotEmpty()) {
+                video += OverlayEffect(ImmutableList.copyOf(TextOverlays.create(texts, dips)))
+            }
+            builder.setEffects(Effects(listOf<AudioProcessor>(), video))
         }
         builder.setHdrMode(hdrMode)
         // Clips without sound get silence, so sound stays in sync. With two
