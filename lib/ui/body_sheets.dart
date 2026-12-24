@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'fine_slider.dart';
+
 import 'package:flutter/material.dart';
 
 import '../effects/parts_model.dart';
@@ -90,7 +92,7 @@ Future<void> showEyeColorSheet(BuildContext context, EditorController c) {
               ),
               const SizedBox(height: 10),
               Text('Color strength', style: theme.textTheme.titleSmall),
-              Slider(
+              FineSlider(
                 value: e.strength,
                 onChanged: (v) => c.liveEdit(
                   (now) => now.updateClip(
@@ -105,7 +107,7 @@ Future<void> showEyeColorSheet(BuildContext context, EditorController c) {
                 onChangeEnd: (_) => c.endLiveEdit(),
               ),
               Text('Brighten', style: theme.textTheme.titleSmall),
-              Slider(
+              FineSlider(
                 value: e.brighten,
                 onChanged: (v) => c.liveEdit(
                   (now) => now.updateClip(
@@ -262,7 +264,7 @@ Future<void> showOutfitSheet(BuildContext context, EditorController c) {
               ],
               const SizedBox(height: 6),
               Text('See-through', style: theme.textTheme.titleSmall),
-              Slider(
+              FineSlider(
                 max: 0.9,
                 value: o.sheer.clamp(0.0, 0.9),
                 onChanged: (v) => live((x) => x.copyWith(sheer: v)),

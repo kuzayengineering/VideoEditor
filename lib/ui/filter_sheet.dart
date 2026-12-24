@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'fine_slider.dart';
+
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -205,15 +208,11 @@ class _FilterPanelState extends State<_FilterPanel> {
               children: [
                 const SizedBox(width: 72, child: Text('Strength')),
                 Expanded(
-                  child: Slider(
+                  child: FineSlider(
                     value: g.strength,
                     onChanged: (v) => _set(g.copyWith(strength: v), live: true),
                     onChangeEnd: (_) => c.endLiveEdit(),
                   ),
-                ),
-                SizedBox(
-                  width: 44,
-                  child: Text('${(g.strength * 100).round()}%'),
                 ),
               ],
             ),
@@ -233,21 +232,15 @@ class _FilterPanelState extends State<_FilterPanel> {
       children: [
         SizedBox(width: 96, child: Text(label)),
         Expanded(
-          child: Slider(
+          child: FineSlider(
             min: min,
             max: 1,
             value: value.clamp(min, 1.0),
-            onChanged: (v) {
-              // Snap to the middle so "no change" is easy to find.
-              final snapped = v.abs() < 0.04 ? 0.0 : v;
-              _set(g.copyWith(adjust: change(snapped)), live: true);
-            },
+            // Snap to the middle so "no change" is easy to find.
+            snap: (v) => v.abs() < 0.04 ? 0.0 : v,
+            onChanged: (v) => _set(g.copyWith(adjust: change(v)), live: true),
             onChangeEnd: (_) => c.endLiveEdit(),
           ),
-        ),
-        SizedBox(
-          width: 36,
-          child: Text('${(value * 100).round()}', textAlign: TextAlign.end),
         ),
       ],
     );

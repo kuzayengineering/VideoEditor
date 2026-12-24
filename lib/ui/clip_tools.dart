@@ -1,4 +1,7 @@
 import 'dart:io';
+
+import 'fine_slider.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -162,12 +165,12 @@ Future<void> showOpacitySheet(BuildContext context, EditorController c) {
             ),
           ],
         ),
-        Slider(
+        FineSlider(
           value: clip.opacity,
-          divisions: 100,
           onChanged: (v) => c.liveEdit(
             (base) => base.updateClip(id, (x) => x.copyWith(opacity: v)),
           ),
+          onChangeEnd: (_) => c.endLiveEdit(),
         ),
         Text(
           'Lower values let the background show through.',

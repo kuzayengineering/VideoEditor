@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'fine_slider.dart';
+
 import 'package:flutter/material.dart';
 
 import '../effects/parts_model.dart';
@@ -229,7 +231,7 @@ class _RecolorPanelState extends State<_RecolorPanel> {
               padding: const EdgeInsets.only(top: 10),
               child: Text('Strength', style: theme.textTheme.titleSmall),
             ),
-            Slider(
+            FineSlider(
               value: p.strength,
               onChanged: (v) => c.liveEdit(
                 (now) => now.updateClip(
