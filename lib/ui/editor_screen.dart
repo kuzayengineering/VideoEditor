@@ -13,6 +13,7 @@ import '../engine/android/android_engine.dart';
 import '../engine/media_engine.dart';
 import '../model/project.dart';
 import '../model/timecode.dart';
+import '../secure/vault.dart';
 import 'canvas_sheet.dart';
 import 'captions_sheet.dart';
 import 'audio_preview.dart';
@@ -967,6 +968,18 @@ class _EditorScreenState extends State<_Editor>
     await _checkMissing();
   }
 
+  /// The real name of the file [clip] came from. In a secure project the
+  /// clip plays from a decrypted copy with a coded name, so the name comes
+  /// from its library item instead.
+  Future<String?> _exportNameOf(Clip? clip) async {
+    final path = clip?.sourcePath;
+    if (path == null) return null;
+    final vault = SecureVault.instance;
+    final id = vault?.itemIdOf(path);
+    if (id != null) return vault!.item(id)?.name;
+    return _engine.realFileName(path);
+  }
+
   Future<void> _export() async {
     c.pause();
     if (_missing.isNotEmpty) {
@@ -1004,9 +1017,7 @@ class _EditorScreenState extends State<_Editor>
       // Named after the newest clip's real file name (clips added before
       // the app could see real names only know a number).
       final nameClip = exportNameClip(c.project);
-      final realName = nameClip?.sourcePath == null
-          ? null
-          : await _engine.realFileName(nameClip!.sourcePath!);
+      final realName = await _exportNameOf(nameClip);
       if (!mounted) return;
       await c.suspendPreview();
       final job = await _engine.startExport(
