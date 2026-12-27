@@ -309,9 +309,14 @@ class CropScreen extends StatefulWidget {
     required this.clip,
     required this.frame,
     required this.canvas,
+    this.others = 0,
   });
 
   final Clip clip;
+
+  /// How many other clips come from the same file (offered a switch to
+  /// crop them all the same way).
+  final int others;
 
   /// A picture of the current frame (before turning/mirroring), or null.
   final File? frame;
@@ -325,6 +330,7 @@ enum _Handle { none, move, tl, tr, bl, br, l, r, t, b }
 
 class _CropScreenState extends State<CropScreen> {
   late CropRect _rect = widget.clip.crop;
+  bool _all = false;
   double? _ratio; // width / height of the crop, null = free
   _Handle _active = _Handle.none;
 
@@ -463,7 +469,7 @@ class _CropScreenState extends State<CropScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: FilledButton(
-              onPressed: () => Navigator.pop(context, _rect),
+              onPressed: () => Navigator.pop(context, (rect: _rect, all: _all)),
               child: const Text('Apply'),
             ),
           ),
@@ -523,6 +529,22 @@ class _CropScreenState extends State<CropScreen> {
                 ],
               ),
             ),
+            if (widget.others > 0)
+              SwitchListTile(
+                dense: true,
+                value: _all,
+                onChanged: (v) => setState(() => _all = v),
+                title: Text(
+                  'Every clip from this file '
+                  '(${widget.others} more)',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                subtitle: Text(
+                  widget.clip.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white60),
+                ),
+              ),
             const SizedBox(height: 8),
           ],
         ),

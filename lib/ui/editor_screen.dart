@@ -346,14 +346,29 @@ class _EditorScreenState extends State<_Editor>
       if (files.first != null) frame = File(files.first!);
     } catch (_) {}
     if (!mounted) return;
-    final rect = await Navigator.of(context).push<CropRect>(
-      KeepBehindRoute(
-        fullscreenDialog: true,
-        builder: (_) =>
-            CropScreen(clip: clip, frame: frame, canvas: c.project.canvas),
-      ),
-    );
-    if (rect == null) return;
+    final others = c.sameSourceAs(clip.id).length;
+    final picked = await Navigator.of(context)
+        .push<({CropRect rect, bool all})>(
+          KeepBehindRoute(
+            fullscreenDialog: true,
+            builder: (_) => CropScreen(
+              clip: clip,
+              frame: frame,
+              canvas: c.project.canvas,
+              others: others,
+            ),
+          ),
+        );
+    if (picked == null) return;
+    final rect = picked.rect;
+    if (picked.all) {
+      // The other clips first; this one gets its crop just below.
+      c.applyToSameSource(
+        clip.id,
+        (p, id, _) =>
+            p.updateClip(id, (x) => x.copyWith(crop: rect, clearFill: true)),
+      );
+    }
     final onMain = sel.track.kind == TrackKind.main;
     if (!onMain) {
       c.updateSelected((x) => x.copyWith(crop: rect, clearFill: true));
