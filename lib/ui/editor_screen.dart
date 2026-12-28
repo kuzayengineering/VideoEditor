@@ -182,9 +182,20 @@ class _EditorScreenState extends State<_Editor>
 
   void _onProjectMaybeChanged() {
     final project = c.project;
+    if (!identical(project, _lastSeen)) {
+      _lastSeen = project;
+      _lastEditMs = DateTime.now().millisecondsSinceEpoch;
+    }
     if (c.history.inGesture) return;
-    // (Cheap: transitions already made or being made are skipped.)
-    _renderTransitions(project);
+    // Only when the project or play/pause changed: this runs on every
+    // screen update while playing, and working out what each clip needs
+    // isn't free.
+    if (!identical(project, _lastChecked) || c.playing != _lastPlaying) {
+      _lastChecked = project;
+      _lastPlaying = c.playing;
+      _renderTransitions(project);
+      _cancelOutdatedRender();
+    }
     if (identical(project, _lastSaved)) return;
     _thumbs?.ensureFor(project);
     _waves?.ensureFor(project);
@@ -478,6 +489,73 @@ class _EditorScreenState extends State<_Editor>
   final Set<String> _transitionsInFlight = {};
   Future<void> _transitionQueue = Future.value();
 
+  /// When the project last changed, and the preview clip being made now.
+  Project? _lastSeen;
+  Project? _lastChecked;
+  bool _lastPlaying = false;
+  int _lastEditMs = 0;
+  String? _renderingKey;
+
+  /// The preview clips the project needs as it is now.
+  Set<String> _neededKeys() {
+    final p = c.project;
+    return {
+      for (var i = 0; i < p.mainTrack.clips.length; i++) p.speedKey(i),
+      for (var i = 0; i + 1 < p.mainTrack.clips.length; i++) p.transitionKey(i),
+    };
+  }
+
+  /// Waits until nothing is playing and the project has been left alone
+  /// for a couple of seconds, so a preview clip is never made at the same
+  /// time as heavy playback, or for a setting that's about to change.
+  Future<void> _waitQuiet() async {
+    while (mounted &&
+        (c.playing ||
+            DateTime.now().millisecondsSinceEpoch - _lastEditMs < 2000)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+  }
+
+  /// Whether the queued preview clip [key] should still be made now (else
+  /// it's dropped, and queued again if it's ever needed).
+  Future<bool> _startRender(String key) async {
+    await _waitQuiet();
+    if (!mounted) return false;
+    if (!_neededKeys().contains(key)) {
+      _transitionsInFlight.remove(key);
+      c.setTransitionPreparing(key, false);
+      return false;
+    }
+    if (c.playing) {
+      // Play was pressed again in the meantime: wait for the next pause.
+      _dropRender(key);
+      return false;
+    }
+    _renderingKey = key;
+    return true;
+  }
+
+  /// Stops making a preview clip for a setting that has since changed
+  /// (e.g. a speed tapped through on the way to another).
+  void _cancelOutdatedRender() {
+    final key = _renderingKey;
+    final engine = _engine;
+    if (key == null || engine is! AndroidMediaEngine) return;
+    // Also while playing: playing and making a copy at once is the heaviest
+    // load there is. It starts again from the beginning once paused.
+    if (c.playing || !_neededKeys().contains(key)) {
+      _renderingKey = null;
+      unawaited(engine.cancelPreviewRender());
+    }
+  }
+
+  /// After a render was stopped: free to be queued again.
+  void _dropRender(String key) {
+    _transitionsInFlight.remove(key);
+    _lastChecked = null; // look again: it may still be needed
+    c.setTransitionPreparing(key, false);
+  }
+
   static String _reason(Object e) {
     if (e is PlatformException) return e.message ?? e.code;
     final text = '$e';
@@ -504,31 +582,41 @@ class _EditorScreenState extends State<_Editor>
       }
       c.setTransitionPreparing(key, true);
       _transitionQueue = _transitionQueue.then((_) async {
-        for (var attempt = 1; ; attempt++) {
-          try {
-            final path = await _engine.renderPreviewClip(mini, key);
-            if (!mounted) return;
-            if (path != null) {
-              c.addTransitionFile(key, path);
-            } else {
-              c.setTransitionPreparing(key, false);
-            }
-            return;
-          } catch (e) {
-            if (!mounted) return;
-            // The phone can take a video decoder back for something else
-            // (the preview, another app) mid-render: try again.
-            final why = _reason(e);
-            if (attempt < 4 && _decoderTakenBack(why)) {
-              await Future<void>.delayed(Duration(seconds: 2 * attempt));
-              continue;
-            }
-            // The preview keeps the dip-through-black stand-in.
-            c.setTransitionError(key, why);
-            return;
-          }
+        if (!await _startRender(key)) return;
+        try {
+          await _renderTransitionClip(mini, key);
+        } finally {
+          _renderingKey = null;
         }
       });
+    }
+  }
+
+  Future<void> _renderTransitionClip(Project mini, String key) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final path = await _engine.renderPreviewClip(mini, key);
+        if (!mounted) return;
+        if (path != null) {
+          c.addTransitionFile(key, path);
+        } else {
+          c.setTransitionPreparing(key, false);
+        }
+        return;
+      } catch (e) {
+        if (!mounted) return;
+        // The phone can take a video decoder back for something else
+        // (the preview, another app) mid-render: try again.
+        final why = _reason(e);
+        if (why == 'cancelled') return _dropRender(key);
+        if (attempt < 4 && _decoderTakenBack(why)) {
+          await Future<void>.delayed(Duration(seconds: 2 * attempt));
+          continue;
+        }
+        // The preview keeps the dip-through-black stand-in.
+        c.setTransitionError(key, why);
+        return;
+      }
     }
   }
 
@@ -556,6 +644,7 @@ class _EditorScreenState extends State<_Editor>
       final mini = project.speedPreviewProject(i)!;
       c.setTransitionPreparing(key, true);
       _transitionQueue = _transitionQueue.then((_) async {
+        if (!await _startRender(key)) return;
         try {
           final path = await _engine.renderPreviewClip(mini, key);
           if (!mounted) return;
@@ -565,8 +654,16 @@ class _EditorScreenState extends State<_Editor>
             c.setTransitionPreparing(key, false);
           }
         } catch (e) {
-          // It keeps playing through the effects player.
-          if (mounted) c.setTransitionPreparing(key, false);
+          // It keeps playing through the effects player (not tried again,
+          // unless it was only stopped).
+          if (!mounted) return;
+          if (_reason(e) == 'cancelled') {
+            _dropRender(key);
+          } else {
+            c.setTransitionPreparing(key, false);
+          }
+        } finally {
+          _renderingKey = null;
         }
       });
     }

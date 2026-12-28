@@ -98,6 +98,13 @@ class AndroidMediaEngine implements MediaEngine {
   @override
   bool get supportsAllTransitions => true;
 
+  /// Stops the preview clip being made (it's no longer needed).
+  Future<void> cancelPreviewRender() async {
+    try {
+      await _channel.invokeMethod('cancelRender');
+    } catch (_) {}
+  }
+
   /// Makes the transition's little video for the preview (in the
   /// background, with the same blending as the export), in HDR if the clips
   /// are HDR. The preview then plays it in place of the cut.

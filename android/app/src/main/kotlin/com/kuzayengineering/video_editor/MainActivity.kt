@@ -363,6 +363,10 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "previewClearError" -> { EffectStatus.clearError(); result.success(null) }
+            "cancelRender" -> {
+                TransitionRenderer.cancel()
+                result.success(null)
+            }
             "renderTransition" -> {
                 TransitionRenderer.render(this, call.arguments as Map<*, *>) { error ->
                     result.success(mapOf("ok" to (error == null), "error" to error))

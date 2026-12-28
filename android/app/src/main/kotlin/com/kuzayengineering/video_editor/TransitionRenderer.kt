@@ -20,9 +20,39 @@ import java.io.File
 object TransitionRenderer {
     private val main = Handler(Looper.getMainLooper())
 
+    /** Stops the render in progress (or waiting to start), if any. */
+    private var stop: (() -> Unit)? = null
+
+    fun cancel() {
+        stop?.invoke()
+    }
+
     /** Calls [done] with null when the file at `path` is ready, or the
-     * reason it failed. */
+     * reason it failed. While the phone is hot it waits first: this work is
+     * only for a smoother preview, never worth overheating the phone. */
     fun render(context: Context, args: Map<*, *>, done: (String?) -> Unit) {
+        var waiting: Runnable? = null
+        stop = {
+            waiting?.let { main.removeCallbacks(it) }
+            stop = null
+            done("cancelled")
+        }
+        val start = object : Runnable {
+            override fun run() {
+                if (Throttle.hot) {
+                    waiting = this
+                    main.postDelayed(this, 5_000)
+                    return
+                }
+                waiting = null
+                stop = null
+                begin(context, args, done)
+            }
+        }
+        start.run()
+    }
+
+    private fun begin(context: Context, args: Map<*, *>, done: (String?) -> Unit) {
         @Suppress("UNCHECKED_CAST")
         val segments = Segment.listFrom(args["segments"] as List<Map<String, Any?>>)
         val dips = (args["dips"] as List<*>?)?.map { Dip.from(it as Map<*, *>) } ?: emptyList()
@@ -32,6 +62,7 @@ object TransitionRenderer {
         fun finish(error: String?) {
             if (finished) return
             finished = true
+            stop = null
             if (error != null) out.delete()
             done(error)
         }
@@ -64,6 +95,10 @@ object TransitionRenderer {
                 })
                 .build()
             transformer.start(composition, out.absolutePath)
+            stop = {
+                transformer.cancel()
+                finish("cancelled")
+            }
             // A stuck render must not hold up the others: stopped after a
             // minute without progress (long clips may take several minutes).
             val holder = ProgressHolder()
