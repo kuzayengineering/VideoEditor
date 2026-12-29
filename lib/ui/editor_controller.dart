@@ -726,7 +726,12 @@ class EditorController extends ChangeNotifier {
   void duplicateSelected() {
     final id = _selectedClipId;
     if (id == null) return;
-    _apply(project.duplicateClip(id));
+    // The copy gets the project's next id; it becomes the selected clip.
+    final copyId = project.nextId;
+    final next = project.duplicateClip(id);
+    if (identical(next, project)) return;
+    if (next.placementOf(copyId) != null) _selectedClipId = copyId;
+    _apply(next);
   }
 
   void deleteSelected() {
