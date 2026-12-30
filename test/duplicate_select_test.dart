@@ -32,6 +32,8 @@ void main() {
     expect(clips[1].name, 'a');
     expect(c.selected?.clip.id, clips[1].id);
     expect(c.selected?.clip.id, isNot(a));
+    // The playhead is on the copy's last frame (it runs 4-8 s at 30 fps).
+    expect(c.playheadUs, frameStartUs(239, 30));
 
     // Undo removes the copy.
     c.undo();

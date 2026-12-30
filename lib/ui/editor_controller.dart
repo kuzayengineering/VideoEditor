@@ -730,8 +730,16 @@ class EditorController extends ChangeNotifier {
     final copyId = project.nextId;
     final next = project.duplicateClip(id);
     if (identical(next, project)) return;
-    if (next.placementOf(copyId) != null) _selectedClipId = copyId;
+    final copy = next.placementOf(copyId);
+    if (copy != null) _selectedClipId = copyId;
     _apply(next);
+    // Show the copy's last frame (paused there).
+    if (copy != null && copy.endUs > copy.startUs) {
+      pause();
+      final fps = project.frameRate;
+      final last = frameStartUs(frameIndexAt(copy.endUs, fps) - 1, fps);
+      seek(math.max(last, copy.startUs), exact: true);
+    }
   }
 
   void deleteSelected() {
