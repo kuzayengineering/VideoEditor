@@ -245,8 +245,11 @@ List<PreviewSegment> segmentsOf(
     }
   }
   final out = <PreviewSegment>[];
+  // Each clip's sound as played (with the project's leveling); the keys of
+  // ready-made copies come from the project as it is.
+  final played = project.leveled().mainTrack.clips;
   for (var i = 0; i < n; i++) {
-    final c = clips[i];
+    final c = played[i];
     if (!c.isMedia) continue;
     final copyKey = project.speedKey(i);
     final atSpeed = copyKey.isEmpty ? null : transitionFiles[copyKey];
@@ -408,7 +411,7 @@ BlendLayers? blendLayersOf(
     tail[i] = d;
     final start = placements[i + 1].startUs;
     windows.add(BlendWindow(start, d, kind.code));
-    final next = clips[i + 1];
+    final next = project.leveled().mainTrack.clips[i + 1];
     if (next.isMedia && (next.media?.hasAudio ?? false)) {
       audio.add({
         ...PreviewSegment.of(

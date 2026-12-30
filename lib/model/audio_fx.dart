@@ -39,7 +39,8 @@ enum EqPreset {
   final List<double> gains;
 }
 
-/// A clip's sound effects: equalizer, pitch, delay and reverb.
+/// A clip's sound effects: noise reduction, pitch, equalizer, delay,
+/// reverb and leveling.
 ///
 /// One description, two engines: the Windows version turns it into FFmpeg
 /// filters ([ffmpegFilters], used by both its preview player and its
@@ -56,7 +57,26 @@ class AudioFx {
     this.delayAmount = 0.4,
     this.noise,
     this.noiseAmount = 0.6,
+    this.level = 0,
   });
+
+  /// How strongly loud and quiet parts are evened out (0 = off, to 1):
+  /// a compressor that turns loud parts down, the whole lifted back up,
+  /// and a limiter so peaks never distort.
+  final double level;
+
+  bool get levels => level > 0.001;
+
+  /// The leveler's settings for [level]: sound above [levelThresholdDb]
+  /// is turned down by [levelRatio] (3 means 3 dB louder in, 1 dB out),
+  /// then everything is lifted by [levelMakeupDb]; peaks stop at
+  /// [limitDb].
+  double get levelThresholdDb => -10 - 20 * level;
+  double get levelRatio => 1.5 + 4.5 * level;
+  double get levelMakeupDb => -levelThresholdDb * (1 - 1 / levelRatio) * 0.6;
+  static const levelAttackMs = 15.0;
+  static const levelReleaseMs = 250.0;
+  static const limitDb = -1.0;
 
   /// The kind of noise to reduce, or null for none.
   final NoiseKind? noise;
@@ -100,7 +120,8 @@ class AudioFx {
       !hasEq &&
       (reverb == null || reverbAmount <= 0.001) &&
       (delayMs == null || delayAmount <= 0.001) &&
-      (noise == null || noiseAmount <= 0.001);
+      (noise == null || noiseAmount <= 0.001) &&
+      !levels;
 
   /// How much the pitch is multiplied by.
   double get pitchFactor => math.pow(2, pitch / 12).toDouble();
@@ -118,6 +139,7 @@ class AudioFx {
     NoiseKind? noise,
     bool clearNoise = false,
     double? noiseAmount,
+    double? level,
   }) => AudioFx(
     pitch: (pitch ?? this.pitch).clamp(-12, 12),
     eq: eq ?? this.eq,
@@ -128,6 +150,7 @@ class AudioFx {
     delayAmount: (delayAmount ?? this.delayAmount).clamp(0.0, 1.0),
     noise: clearNoise ? null : (noise ?? this.noise),
     noiseAmount: (noiseAmount ?? this.noiseAmount).clamp(0.0, 1.0),
+    level: (level ?? this.level).clamp(0.0, 1.0),
   );
 
   /// Fixed filters for the kind of noise: (type, Hz, Q), type "hp"
@@ -253,8 +276,25 @@ class AudioFx {
         '${taps.map((t) => t.gain.toStringAsFixed(4)).join('|')}',
       );
     }
+    if (levels) parts.add(levelerFilters(this));
     return parts.join(',');
   }
+
+  /// FFmpeg filters for the leveler of [fx] (compressor, then limiter).
+  static String levelerFilters(AudioFx fx) {
+    String lin(double db) => math.pow(10, db / 20).toStringAsFixed(6);
+    return 'acompressor=threshold=${lin(fx.levelThresholdDb)}:'
+        'ratio=${fx.levelRatio.toStringAsFixed(3)}:'
+        'attack=${levelAttackMs.toStringAsFixed(0)}:'
+        'release=${levelReleaseMs.toStringAsFixed(0)}:'
+        'makeup=${lin(fx.levelMakeupDb)}:detection=peak:link=maximum,'
+        '${limiterFilter()}';
+  }
+
+  /// FFmpeg's limiter at [limitDb] (also used on a project's finished mix).
+  static String limiterFilter() =>
+      'alimiter=limit=${math.pow(10, limitDb / 20).toStringAsFixed(6)}:'
+      'attack=5:release=50:level=disabled';
 
   /// For Android's audio processor: pitch factor, equalizer bands
   /// [frequency, Q, gain dB] and echo taps [ms, gain] (delay, then reverb).
@@ -282,6 +322,15 @@ class AudioFx {
     'reverbTaps': [
       for (final t in reverbTaps) [t.ms, t.gain],
     ],
+    if (levels)
+      'level': {
+        'thresholdDb': levelThresholdDb,
+        'ratio': levelRatio,
+        'makeupDb': levelMakeupDb,
+        'attackMs': levelAttackMs,
+        'releaseMs': levelReleaseMs,
+        'limitDb': limitDb,
+      },
   };
 
   /// The equalizer's effect at [hz], in dB (for drawing its curve): the
@@ -306,7 +355,8 @@ class AudioFx {
       other.delayRepeats == delayRepeats &&
       other.delayAmount == delayAmount &&
       other.noise == noise &&
-      other.noiseAmount == noiseAmount;
+      other.noiseAmount == noiseAmount &&
+      other.level == level;
 
   @override
   int get hashCode => Object.hash(
@@ -319,6 +369,7 @@ class AudioFx {
     delayAmount,
     noise,
     noiseAmount,
+    level,
   );
 
   /// True if two sets of equalizer gains are the same.
@@ -342,6 +393,7 @@ class AudioFx {
     'delayAmount': delayAmount,
     if (noise != null) 'noise': noise!.name,
     'noiseAmount': noiseAmount,
+    if (levels) 'level': level,
   };
 
   static AudioFx? fromJson(Object? json) {
@@ -372,6 +424,7 @@ class AudioFx {
         0.0,
         1.0,
       ),
+      level: ((json['level'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
     );
   }
 }

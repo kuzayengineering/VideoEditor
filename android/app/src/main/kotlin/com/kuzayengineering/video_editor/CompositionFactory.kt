@@ -107,6 +107,7 @@ object CompositionFactory {
         blends: BlendInput? = null,
         pips: List<PipLayer> = emptyList(),
         zooms: List<ZoomSpan> = emptyList(),
+        limitDb: Double? = null,
     ): Composition {
         val items = segments.mapIndexed { i, s ->
             item(s, width, height, maxFrameRate, withGain, trace = if (withGain) i else -1)
@@ -152,7 +153,7 @@ object CompositionFactory {
                 )
             )
         }
-        if (texts.isNotEmpty() || dips.isNotEmpty() || zooms.isNotEmpty()) {
+        if (texts.isNotEmpty() || dips.isNotEmpty() || zooms.isNotEmpty() || limitDb != null) {
             // The custom zoom first (the picture only), then text on top
             // of the finished picture, in timeline time.
             val video = mutableListOf<Effect>()
@@ -160,7 +161,11 @@ object CompositionFactory {
             if (texts.isNotEmpty() || dips.isNotEmpty()) {
                 video += OverlayEffect(ImmutableList.copyOf(TextOverlays.create(texts, dips)))
             }
-            builder.setEffects(Effects(listOf<AudioProcessor>(), video))
+            // The finished mix's limiter (sound leveling).
+            val audio = listOfNotNull<AudioProcessor>(
+                limitDb?.let { LevelerProcessor(LevelSpec.limiter(it)) },
+            )
+            builder.setEffects(Effects(audio, video))
         }
         builder.setHdrMode(hdrMode)
         // Clips without sound get silence, so sound stays in sync. With two

@@ -1830,6 +1830,88 @@ void main() {
         },
       );
 
+      test('sound leveling evens out loud and quiet parts', () async {
+        // One second very quiet, then one very loud.
+        final path = '${dir.path}/levels.mp4';
+        await _run([
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=gray:s=320x180:r=30:d=2',
+          '-f',
+          'lavfi',
+          '-i',
+          'aevalsrc=if(lt(t\\,1)\\,0.03\\,0.9)*sin(2*PI*440*t):s=48000:d=2',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '256k',
+          path,
+        ]);
+        final info = await _probe(path);
+        Future<(double, double)> levels(String file, double from) async {
+          final r = await Process.run('ffmpeg', [
+            '-hide_banner',
+            '-i',
+            file,
+            '-af',
+            'atrim=$from:${from + 0.8},volumedetect',
+            '-f',
+            'null',
+            '-',
+          ]);
+          final out = '${r.stderr}';
+          double grab(String key) => double.parse(
+            RegExp('$key: (-?[0-9.]+) dB').firstMatch(out)!.group(1)!,
+          );
+          return (grab('mean_volume'), grab('max_volume'));
+        }
+
+        Future<String> export(Project project, String name) async {
+          final out = '${dir.path}/$name.mp4';
+          final plan = buildExportPlan(
+            project: project,
+            settings: const ExportSettings(resolution: ExportResolution.p720)
+                .copyWith(
+                  dynamicRange: DynamicRange.sdr,
+                  codec: VideoCodec.h264,
+                  frameRate: 30,
+                ),
+            encoder: VideoEncoder.h264Candidates.firstWhere(
+              (e) => e.name == 'libx264',
+            ),
+            outputPath: out,
+          );
+          final r = await Process.run('ffmpeg', plan.args);
+          expect(r.exitCode, 0, reason: '${r.stderr}');
+          return out;
+        }
+
+        final plain = Project.empty(
+          id: 'l',
+          frameRate: 30,
+        ).insertMedia([clipFor(path, info)]);
+        final before = await export(plain, 'levels_off');
+        final leveled = await export(
+          plain.copyWith(leveling: 0.7),
+          'levels_on',
+        );
+        final (q0, _) = await levels(before, 0.1);
+        final (l0, _) = await levels(before, 1.1);
+        final (q1, _) = await levels(leveled, 0.1);
+        final (l1, peak) = await levels(leveled, 1.1);
+        expect(l0 - q0, greaterThan(25)); // about 30 dB apart before
+        expect(l1 - q1, lessThan(15), reason: '$q1 $l1'); // much closer
+        expect(q1, greaterThan(q0 + 8)); // the quiet part lifted
+        expect(peak, lessThanOrEqualTo(-0.5)); // never over the limit
+      });
+
       test('typewriter picture list', () {
         const spec = TextSpec(
           text: 'abc',

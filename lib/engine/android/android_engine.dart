@@ -406,7 +406,8 @@ class AndroidMediaEngine implements MediaEngine {
     final problem = await checkExport(request.project, request.settings);
     if (problem != null) throw Exception(problem);
     final s = request.settings;
-    final project = request.project;
+    // (Every clip's sound with the project's leveling.)
+    final project = request.project.leveled();
     final clips = [
       for (final c in project.mainTrack.clips)
         if (c.isMedia) c,
@@ -453,6 +454,7 @@ class AndroidMediaEngine implements MediaEngine {
       },
       'dips': [for (final d in dipsOf(project, blend: true)) dipMap(d)],
       'zooms': [for (final z in project.zoomSpans) zoomSpanMap(z)],
+      if (project.levels) 'limitDb': AudioFx.limitDb,
       'texts': textLayersFor(project, request.textImages),
       'audioTracks': [
         // Picture-in-picture clips' own sound.

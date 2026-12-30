@@ -40,6 +40,8 @@ data class ExportRequest(
     val dips: List<Dip>,
     /** The custom zooms, in timeline time. */
     val zooms: List<ZoomSpan> = emptyList(),
+    /** With the project's sound leveling: the finished mix's peak limit. */
+    val limitDb: Double? = null,
     val blends: BlendInput?,
     val pips: List<PipLayer>,
     /** If blending the transitions fails: the same video with every
@@ -79,6 +81,7 @@ data class ExportRequest(
                 ?.map { TextLayer.from(it) } ?: emptyList(),
             dips = (m["dips"] as List<*>?)?.map { Dip.from(it as Map<*, *>) } ?: emptyList(),
             zooms = (m["zooms"] as List<*>?)?.map { ZoomSpan.from(it as Map<*, *>) } ?: emptyList(),
+            limitDb = (m["limitDb"] as Number?)?.toDouble(),
             blends = BlendInput.from(m),
             pips = PipLayer.listFrom(m),
             fallbackSegments = @Suppress("UNCHECKED_CAST") (m["fallbackSegments"] as List<Map<String, Any?>>?)
@@ -195,6 +198,7 @@ object ExportManager {
                 texts = req.texts,
                 dips = req.dips,
                 zooms = req.zooms,
+                limitDb = req.limitDb,
                 blends = req.blends,
                 pips = req.pips,
             )

@@ -691,6 +691,57 @@ Future<void> showVolumeSheet(BuildContext context, EditorController c) {
           'is heard in the export (the preview tops out at 100%).',
           style: theme.textTheme.bodySmall,
         ),
+        const Divider(height: 24),
+        Text('Even out loudness', style: theme.textTheme.titleMedium),
+        Text(
+          clip.audioFx?.levels ?? false
+              ? 'This clip: loud parts turned down, quiet parts lifted, '
+                    'peaks never distort.'
+              : c.project.levels
+              ? 'This clip: following the whole project (below). Set it here '
+                    'to give this clip its own.'
+              : 'This clip: off.',
+          style: theme.textTheme.bodySmall,
+        ),
+        FineSlider(
+          value: clip.audioFx?.level ?? 0,
+          onChanged: (v) => c.liveEdit(
+            (base) => base.updateClip(
+              id,
+              (x) => x.copyWith(
+                audioFx: (x.audioFx ?? AudioFx.none).copyWith(level: v),
+              ),
+            ),
+          ),
+          onChangeEnd: (_) => c.endLiveEdit(),
+        ),
+        SameSourceButton(
+          c: c,
+          clipId: id,
+          what: 'leveling',
+          copy: (p, target, from) => p.updateClip(
+            target,
+            (x) => x.copyWith(
+              audioFx: (x.audioFx ?? AudioFx.none).copyWith(
+                level: from.audioFx?.level ?? 0,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text('Whole project', style: theme.textTheme.titleSmall),
+        FineSlider(
+          value: c.project.leveling,
+          onChanged: (v) => c.liveEdit((base) => base.copyWith(leveling: v)),
+          onChangeEnd: (_) => c.endLiveEdit(),
+        ),
+        Text(
+          'Evens out every clip that has no setting of its own (videos, '
+          'sounds and picture-in-picture), and the export keeps the '
+          'finished mix from distorting. 30 to 60 suits most videos; higher '
+          'squeezes more.',
+          style: theme.textTheme.bodySmall,
+        ),
       ],
     );
   });

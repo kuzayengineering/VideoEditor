@@ -64,7 +64,7 @@ class AudioPreviewMixer {
     if (playheadUs != null) _centerUs = playheadUs;
     final wanted = <int, Clip>{
       if (!_suspended)
-        for (final p in _clipsToPlay(project))
+        for (final p in _clipsToPlay(project.leveled()))
           if (p.endUs > _centerUs - behindUs && p.startUs < _centerUs + aheadUs)
             p.clip.id: p.clip,
     };

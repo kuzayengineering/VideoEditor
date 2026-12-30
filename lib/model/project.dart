@@ -214,6 +214,7 @@ class Project {
     this.overlayTracks = const [],
     this.opening,
     this.closing,
+    this.leveling = 0,
   });
 
   /// Creates an empty project.
@@ -262,6 +263,39 @@ class Project {
 
   /// A fade out to black or white at the very end, or null.
   final TransitionSpec? closing;
+
+  /// Sound leveling for the whole project (0 = off, to 1): every clip's
+  /// sound without a leveling setting of its own is evened out this
+  /// strongly, and the export's finished mix gets a limiter so peaks never
+  /// distort.
+  final double leveling;
+
+  bool get levels => leveling > 0.001;
+
+  static final _leveled = Expando<Project>();
+
+  /// This project with [leveling] given to each clip's sound that has no
+  /// leveling of its own (what the preview and the export play).
+  Project leveled() {
+    if (!levels) return this;
+    final done = _leveled[this];
+    if (done != null) return done;
+    Track level(Track t) => t.withClips([
+      for (final c in t.clips)
+        (c.audioFx?.levels ?? false) || c.kind == ClipKind.text
+            ? c
+            : c.copyWith(
+                audioFx: (c.audioFx ?? AudioFx.none).copyWith(level: leveling),
+              ),
+    ]);
+    final out = copyWith(
+      mainTrack: level(mainTrack),
+      audioTracks: [for (final t in audioTracks) level(t)],
+      overlayTracks: [for (final t in overlayTracks) level(t)],
+    );
+    _leveled[this] = out;
+    return out;
+  }
 
   List<Track> get tracks => [
     mainTrack,
@@ -589,6 +623,7 @@ class Project {
     BackgroundFill? background,
     List<Track>? textTracks,
     List<Track>? overlayTracks,
+    double? leveling,
   }) => Project(
     id: id,
     name: name ?? this.name,
@@ -602,6 +637,7 @@ class Project {
     overlayTracks: overlayTracks ?? this.overlayTracks,
     opening: opening,
     closing: closing,
+    leveling: (leveling ?? this.leveling).clamp(0.0, 1.0),
   );
 
   /// Changes the frame's shape. Clips set to fill the frame are cut again
@@ -1209,6 +1245,7 @@ class Project {
       'overlayTracks': [for (final t in overlayTracks) t.toJson()],
     if (opening != null) 'opening': opening!.toJson(),
     if (closing != null) 'closing': closing!.toJson(),
+    if (levels) 'leveling': leveling,
   };
 
   factory Project.fromJson(Map<String, Object?> json) {
@@ -1245,6 +1282,7 @@ class Project {
       ]),
       opening: _endFade(json['opening']),
       closing: _endFade(json['closing']),
+      leveling: ((json['leveling'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0),
     );
   }
 

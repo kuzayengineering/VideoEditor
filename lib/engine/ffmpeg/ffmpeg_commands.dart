@@ -624,6 +624,8 @@ FfmpegExportPlan buildExportPlan({
   Map<int, TextImages> textImages = const {},
   String? workDir,
 }) {
+  // Every clip's sound with the project's leveling.
+  project = project.leveled();
   final clips = [
     for (final c in project.mainTrack.clips)
       if (c.isMedia) c,
@@ -1066,15 +1068,17 @@ FfmpegExportPlan buildExportPlan({
     filters.add('[$videoAfterPip]format=$pixFmt[vpip]');
   }
 
+  // With leveling, the finished mix gets a limiter: peaks never distort.
+  final limit = project.levels ? ',${AudioFx.limiterFilter()}' : '';
   if (mixInputs.length == 1) {
-    filters.add('[amain]anull[aout]');
+    filters.add('[amain]anull$limit[aout]');
   } else {
     // normalize=0: every sound keeps the loudness you set (no automatic
     // turning-down when tracks are added).
     filters.add(
       '${mixInputs.join()}amix=inputs=${mixInputs.length}:normalize=0:'
       'duration=first:dropout_transition=0,'
-      'atrim=0:${videoSeconds.toStringAsFixed(6)}[aout]',
+      'atrim=0:${videoSeconds.toStringAsFixed(6)}$limit[aout]',
     );
   }
 

@@ -10,7 +10,10 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -28,8 +31,10 @@ data class FxSpec(
     val delayTaps: List<DoubleArray> = emptyList(),
     val reverbTaps: List<DoubleArray> = emptyList(),
     val noise: NoiseSpec? = null,
+    val level: LevelSpec? = null,
 ) {
-    val hasFilters: Boolean get() = eq.isNotEmpty() || delayTaps.isNotEmpty() || reverbTaps.isNotEmpty()
+    val hasFilters: Boolean get() =
+        eq.isNotEmpty() || delayTaps.isNotEmpty() || reverbTaps.isNotEmpty() || level != null
 
     companion object {
         val NONE = FxSpec()
@@ -45,13 +50,149 @@ data class FxSpec(
                 rows("delayTaps"),
                 rows("reverbTaps"),
                 NoiseSpec.from(m["noise"] as Map<*, *>?),
+                LevelSpec.from(m["level"] as Map<*, *>?),
             )
         }
     }
 }
 
 /**
- * Equalizer, then delay, then reverb, with the same maths as the Windows
+ * The leveler's settings (AudioFx's level): sound above [thresholdDb] is
+ * turned down by [ratio], everything lifted by [makeupDb], and peaks held
+ * at [limitDb]. With [compress] off, only the limiter (a finished mix).
+ */
+data class LevelSpec(
+    val thresholdDb: Double,
+    val ratio: Double,
+    val makeupDb: Double,
+    val attackMs: Double,
+    val releaseMs: Double,
+    val limitDb: Double,
+    val compress: Boolean = true,
+) {
+    companion object {
+        fun from(m: Map<*, *>?): LevelSpec? {
+            if (m == null) return null
+            fun d(k: String, default: Double) = (m[k] as Number?)?.toDouble() ?: default
+            return LevelSpec(
+                d("thresholdDb", -20.0), d("ratio", 3.0), d("makeupDb", 0.0),
+                d("attackMs", 15.0), d("releaseMs", 250.0), d("limitDb", -1.0),
+            )
+        }
+
+        /** Only the limiter, at [limitDb]. */
+        fun limiter(limitDb: Double) = LevelSpec(0.0, 1.0, 0.0, 15.0, 250.0, limitDb, compress = false)
+    }
+}
+
+/**
+ * Evens out loud and quiet parts, as FFmpeg's "acompressor" (peak
+ * detection, the channels linked) followed by "alimiter": one gain for
+ * all channels of a moment, so the stereo picture stays put.
+ */
+class Leveler(private var spec: LevelSpec, rate: Int) {
+    private var envelope = 0.0
+    private var limitGain = 1.0
+    private var attack = 0.0
+    private var release = 0.0
+    private var limitRelease = 0.0
+    private var makeup = 1.0
+    private var limit = 1.0
+
+    init {
+        configure(spec, rate)
+    }
+
+    fun configure(s: LevelSpec, rate: Int) {
+        spec = s
+        fun coeff(ms: Double) = exp(-1.0 / (ms.coerceAtLeast(0.1) * rate / 1000.0))
+        attack = coeff(s.attackMs)
+        release = coeff(s.releaseMs)
+        limitRelease = coeff(50.0)
+        makeup = 10.0.pow(s.makeupDb / 20)
+        limit = 10.0.pow(s.limitDb / 20)
+    }
+
+    /** Levels one moment: [frame] holds a sample of each channel. */
+    fun process(frame: DoubleArray, channels: Int) {
+        var peak = 0.0
+        for (c in 0 until channels) peak = max(peak, abs(frame[c]))
+        var gain = 1.0
+        if (spec.compress) {
+            val k = if (peak > envelope) attack else release
+            envelope = k * envelope + (1 - k) * peak
+            val db = 20 * log10(envelope + 1e-12)
+            val over = db - spec.thresholdDb
+            val cut = if (over > 0) over * (1 - 1 / spec.ratio) else 0.0
+            gain = 10.0.pow(-cut / 20) * makeup
+        }
+        // The limiter: down at once to keep the peak under the limit, back
+        // up gently.
+        val out = peak * gain
+        val needed = if (out > limit) limit / out else 1.0
+        limitGain = if (needed < limitGain) needed else limitRelease * limitGain + (1 - limitRelease) * needed
+        val g = gain * limitGain
+        for (c in 0 until channels) frame[c] *= g
+    }
+
+    fun clear() {
+        envelope = 0.0
+        limitGain = 1.0
+    }
+}
+
+/** Just the [Leveler] (for the finished mix: its limiter). */
+class LevelerProcessor(private val spec: LevelSpec) : BaseAudioProcessor() {
+    private var leveler: Leveler? = null
+    private var frame = DoubleArray(2)
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
+            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
+        ) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val format = inputAudioFormat
+        val channels = format.channelCount
+        val isFloat = format.encoding == C.ENCODING_PCM_FLOAT
+        val bytesPerFrame = channels * (if (isFloat) 4 else 2)
+        val lv = leveler ?: Leveler(spec, format.sampleRate).also { leveler = it }
+        if (frame.size < channels) frame = DoubleArray(channels)
+        val out = replaceOutputBuffer(inputBuffer.remaining())
+        inputBuffer.order(ByteOrder.nativeOrder())
+        while (inputBuffer.remaining() >= bytesPerFrame) {
+            for (c in 0 until channels) {
+                frame[c] = if (isFloat) inputBuffer.float.toDouble() else inputBuffer.short / 32768.0
+            }
+            lv.process(frame, channels)
+            for (c in 0 until channels) {
+                val x = frame[c]
+                if (isFloat) {
+                    out.putFloat(x.toFloat())
+                } else {
+                    out.putShort(max(-32768, min(32767, (x * 32768).roundToInt())).toShort())
+                }
+            }
+        }
+        inputBuffer.position(inputBuffer.limit())
+        out.flip()
+    }
+
+    override fun onFlush() {
+        leveler?.clear()
+    }
+
+    override fun onReset() {
+        leveler = null
+    }
+}
+
+/**
+ * Equalizer, then delay, then reverb, then the leveler, with the same maths as the Windows
  * version's FFmpeg filters: peaking bands from the Audio EQ Cookbook (as
  * FFmpeg's "equalizer"), and echoes as FFmpeg's "aecho" (the dry sound
  * plus delayed copies of it). The values can change while playing
@@ -67,6 +208,8 @@ class FxAudioProcessor(initial: FxSpec) : BaseAudioProcessor() {
     private var coeffs = Array(0) { DoubleArray(5) }
     private var state = Array(0) { DoubleArray(4) }
     private var stages = emptyList<EchoStage>()
+    private var leveler: Leveler? = null
+    private var frame = DoubleArray(2)
 
     fun update(s: FxSpec) {
         spec = s
@@ -106,6 +249,13 @@ class FxAudioProcessor(initial: FxSpec) : BaseAudioProcessor() {
             EchoStage(taps.map { Math.round(it[0] * rate / 1000.0).toInt().coerceAtLeast(1) }.toIntArray(),
                 taps.map { it[1] }.toDoubleArray(), channels)
         }
+        // (Changed settings keep how loud it has just been.)
+        val level = s.level
+        leveler = when {
+            level == null -> null
+            leveler == null -> Leveler(level, rate)
+            else -> leveler!!.also { it.configure(level, rate) }
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -114,6 +264,8 @@ class FxAudioProcessor(initial: FxSpec) : BaseAudioProcessor() {
         val isFloat = format.encoding == C.ENCODING_PCM_FLOAT
         val bytesPerFrame = channels * (if (isFloat) 4 else 2)
         rebuild(channels, format.sampleRate)
+        if (frame.size < channels) frame = DoubleArray(channels)
+        val lv = leveler
         val out = replaceOutputBuffer(inputBuffer.remaining())
         inputBuffer.order(ByteOrder.nativeOrder())
         while (inputBuffer.remaining() >= bytesPerFrame) {
@@ -127,6 +279,11 @@ class FxAudioProcessor(initial: FxSpec) : BaseAudioProcessor() {
                     x = y
                 }
                 for (stage in stages) x = stage.process(c, x)
+                frame[c] = x
+            }
+            lv?.process(frame, channels)
+            for (c in 0 until channels) {
+                val x = frame[c]
                 if (isFloat) {
                     out.putFloat(x.toFloat())
                 } else {
@@ -142,10 +299,12 @@ class FxAudioProcessor(initial: FxSpec) : BaseAudioProcessor() {
     override fun onFlush() {
         state.forEach { it.fill(0.0) }
         stages.forEach { it.clear() }
+        leveler?.clear()
     }
 
     override fun onReset() {
         built = null
+        leveler = null
         state = Array(0) { DoubleArray(4) }
         stages = emptyList()
     }
