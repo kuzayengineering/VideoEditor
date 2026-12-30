@@ -52,6 +52,7 @@ class _MarkersPanel extends StatefulWidget {
 
 class _MarkersPanelState extends State<_MarkersPanel> {
   int _every = 1;
+  double _sensitivity = 0.5;
 
   EditorController get c => widget.c;
 
@@ -75,9 +76,15 @@ class _MarkersPanelState extends State<_MarkersPanel> {
     }
     final lo = (clip.reversed ? clip.sourceInUs : clip.sourceInUs) ~/ 10000;
     final hi = clip.sourceOutUs ~/ 10000;
-    final beats = findBeats(peaks, lo, hi, every: _every);
-    if (beats.length < 2) {
-      _say('No steady beat was found in this clip.');
+    final beats = findBeats(
+      peaks,
+      lo,
+      hi,
+      every: _every,
+      sensitivity: _sensitivity,
+    );
+    if (beats.isEmpty) {
+      _say('No beats stood out in this clip. Try "More" to find softer hits.');
       return;
     }
     // Beats replace the markers inside the clip (others are kept).
@@ -86,11 +93,10 @@ class _MarkersPanelState extends State<_MarkersPanel> {
         if (m.sourceUs < clip.sourceInUs || m.sourceUs > clip.sourceOutUs) m,
     ];
     _set([...kept, for (final b in beats) ClipMarker(b * 10000)]);
-    final gaps = [
-      for (var i = 1; i < beats.length; i++) beats[i] - beats[i - 1],
-    ]..sort();
-    final bpm = 6000 / gaps[gaps.length ~/ 2] * _every;
-    _say('Found ${beats.length} beats (about ${bpm.round()} a minute).');
+    _say(
+      'Found ${beats.length} beat${beats.length == 1 ? '' : 's'}. Too many '
+      'or too few? Try "Fewer" or "More" and find them again.',
+    );
   }
 
   void _match(bool layerToMain) {
@@ -206,6 +212,24 @@ class _MarkersPanelState extends State<_MarkersPanel> {
                       label: Text(label),
                       selected: _every == n,
                       onSelected: (_) => setState(() => _every = n),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final (v, label) in const [
+                    (0.2, 'Fewer'),
+                    (0.5, 'Normal'),
+                    (0.85, 'More'),
+                  ])
+                    ChoiceChip(
+                      label: Text(label),
+                      selected: _sensitivity == v,
+                      onSelected: (_) => setState(() => _sensitivity = v),
                     ),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.graphic_eq),

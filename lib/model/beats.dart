@@ -1,96 +1,124 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// Finds the beats in a piece of music from its loudness outline ([peaks]:
+/// Finds the beats in a clip's sound from its loudness outline ([peaks]:
 /// 100 values a second, as the timeline's waveforms use), between [from]
 /// and [to] (indexes into [peaks]). Works on the device; nothing is sent
 /// anywhere.
 ///
-/// How: where the sound suddenly gets louder ("onsets"), the most likely
-/// steady tempo between 60 and 180 beats a minute (the onsets repeating
-/// best at that spacing, nudged towards 120), the grid of beats that lands
-/// on the most onsets, and each beat moved onto the onset right next to it.
-/// Returns the beats as indexes into [peaks]; every [every]th beat only.
-List<int> findBeats(Uint8List peaks, int from, int to, {int every = 1}) {
+/// No steady tempo is assumed (real recordings speed up and slow down):
+/// a beat is any sudden rise in loudness that stands out from the sound
+/// around it (the second and a half either side), at least [minGap]
+/// apart. [sensitivity] (0 to 1) is how much it must stand out: higher
+/// finds softer hits too. Returns the beats as indexes into [peaks]; every
+/// [every]th beat only.
+List<int> findBeats(
+  Uint8List peaks,
+  int from,
+  int to, {
+  int every = 1,
+  double sensitivity = 0.5,
+  int minGap = 12,
+}) {
   final a = from.clamp(0, peaks.length), b = to.clamp(0, peaks.length);
   final n = b - a;
-  if (n < 200) return const [];
-  // Loudness on a log scale, then how much it rises at each moment.
+  if (n < 50) return const [];
+  // Loudness on a log scale (like hearing), smoothed over brief dips (the
+  // outline of a held note wobbles), then how sharply it rises at each
+  // moment: above the average of the 40 ms just before.
+  final raw = Float64List(n);
+  for (var i = 0; i < n; i++) {
+    raw[i] = math.log(1 + 30 * peaks[a + i] / 255);
+  }
   final e = Float64List(n);
   for (var i = 0; i < n; i++) {
-    e[i] = math.log(1 + 20 * peaks[a + i] / 255);
+    e[i] = math.max(
+      raw[i],
+      math.max(i > 0 ? raw[i - 1] : 0, i + 1 < n ? raw[i + 1] : 0),
+    );
   }
-  final onset = Float64List(n);
-  for (var i = 3; i < n; i++) {
-    final before = (e[i - 1] + e[i - 2] + e[i - 3]) / 3;
-    onset[i] = math.max(0, e[i] - before);
+  final rise = Float64List(n);
+  for (var i = 6; i < n; i++) {
+    final before = (e[i - 3] + e[i - 4] + e[i - 5] + e[i - 6]) / 4;
+    rise[i] = math.max(0, e[i] - before);
   }
-  // Remove the slow rise and fall (keep the sharp hits).
-  var mean = 0.0;
-  for (final v in onset) {
-    mean += v;
-  }
-  mean /= n;
+  // Running sums, for the average and spread of the rises nearby.
+  final sum = Float64List(n + 1), sq = Float64List(n + 1);
   for (var i = 0; i < n; i++) {
-    onset[i] = math.max(0, onset[i] - mean);
+    sum[i + 1] = sum[i] + rise[i];
+    sq[i + 1] = sq[i] + rise[i] * rise[i];
+  }
+  // And the loudest moment nearby (so faint noise in a quiet part, or
+  // between songs, isn't taken for a beat).
+  const window = 150; // 1.5 s each side
+  final loudest = _slidingMax(e, window);
+
+  final k = 2.0 - 1.6 * sensitivity.clamp(0.0, 1.0); // 2.0 … 0.4
+  final candidates = <int>[];
+  for (var i = 1; i < n - 1; i++) {
+    final r = rise[i];
+    if (r <= 0) continue;
+    // A peak of the rise (within 30 ms either side).
+    var top = true;
+    for (var j = math.max(0, i - 3); j <= math.min(n - 1, i + 3); j++) {
+      if (rise[j] > r || (rise[j] == r && j < i)) {
+        top = false;
+        break;
+      }
+    }
+    if (!top) continue;
+    final lo = math.max(0, i - window), hi = math.min(n, i + window + 1);
+    final count = hi - lo;
+    final mean = (sum[hi] - sum[lo]) / count;
+    final spread = math.sqrt(
+      math.max(0, (sq[hi] - sq[lo]) / count - mean * mean),
+    );
+    if (r < mean + k * spread) continue;
+    // Clearly a rise (not a flicker) in a part that isn't near-silent.
+    if (r < 0.08 || e[i] < 0.35 * loudest[i]) continue;
+    candidates.add(i);
   }
 
-  // Tempo: the spacing (in 1/100 s) at which onsets repeat best.
-  const minLag = 33, maxLag = 100; // 180 … 60 beats a minute
-  var bestLag = 50;
-  var bestScore = -1.0;
-  final scores = Float64List(maxLag + 2);
-  for (var lag = minLag; lag <= maxLag + 1; lag++) {
-    var s = 0.0;
-    for (var i = lag; i < n; i++) {
-      s += onset[i] * onset[i - lag];
-    }
-    // A gentle preference for tempos near 120 a minute (lag 50).
-    final w = math.exp(-0.5 * math.pow(math.log(lag / 50) / math.log(2), 2));
-    scores[lag] = s * (0.5 + 0.5 * w);
-  }
-  for (var lag = minLag; lag <= maxLag; lag++) {
-    if (scores[lag] > bestScore) {
-      bestScore = scores[lag];
-      bestLag = lag;
-    }
-  }
-  if (bestScore <= 0) return const [];
-  // A finer spacing from the neighbours (the true one is rarely whole).
-  var period = bestLag.toDouble();
-  if (bestLag > minLag && bestLag < maxLag) {
-    final l = scores[bestLag - 1], c = scores[bestLag], r = scores[bestLag + 1];
-    final d = l - 2 * c + r;
-    if (d < 0) period += 0.5 * (l - r) / d;
-  }
+  if (candidates.isEmpty) return const [];
+  // Small next to the clip's real hits (hiss in a quiet stretch): left
+  // out. "Real hits": the strongest tenth of what was found.
+  final sizes = [for (final i in candidates) rise[i]]..sort();
+  final strong = sizes[(sizes.length * 0.9).floor().clamp(0, sizes.length - 1)];
+  final least = strong * (0.4 - 0.3 * sensitivity.clamp(0.0, 1.0));
 
-  // Where the grid starts: the offset that lands on the most onsets.
-  var bestPhase = 0.0;
-  var bestSum = -1.0;
-  for (var ph = 0.0; ph < period; ph += 1) {
-    var s = 0.0;
-    for (var t = ph; t < n; t += period) {
-      s += onset[t.round().clamp(0, n - 1)];
+  // Too close together: the stronger one stays.
+  final kept = <int>[];
+  for (final i in candidates.where((i) => rise[i] >= least)) {
+    if (kept.isNotEmpty && i - kept.last < minGap) {
+      if (rise[i] > rise[kept.last]) kept[kept.length - 1] = i;
+      continue;
     }
-    if (s > bestSum) {
-      bestSum = s;
-      bestPhase = ph;
-    }
+    kept.add(i);
   }
+  return [
+    for (var j = 0; j < kept.length; j += math.max(1, every)) a + kept[j],
+  ];
+}
 
-  // Each beat snapped onto the strongest onset close to it.
-  final out = <int>[];
-  final reach = math.max(2, (period * 0.12).round());
-  var k = 0;
-  for (var t = bestPhase; t < n; t += period, k++) {
-    if (k % every != 0) continue;
-    final c = t.round();
-    var best = c.clamp(0, n - 1);
-    for (var i = c - reach; i <= c + reach; i++) {
-      if (i < 0 || i >= n) continue;
-      if (onset[i] > onset[best]) best = i;
+/// The largest of [x] within [r] either side of each position.
+Float64List _slidingMax(Float64List x, int r) {
+  final n = x.length;
+  final out = Float64List(n);
+  final queue = List<int>.filled(n, 0);
+  var head = 0, tail = 0;
+  var next = 0;
+  for (var i = 0; i < n; i++) {
+    final hi = math.min(n - 1, i + r);
+    while (next <= hi) {
+      while (tail > head && x[queue[tail - 1]] <= x[next]) {
+        tail--;
+      }
+      queue[tail++] = next++;
     }
-    out.add(a + best);
+    while (queue[head] < i - r) {
+      head++;
+    }
+    out[i] = x[queue[head]];
   }
   return out;
 }
