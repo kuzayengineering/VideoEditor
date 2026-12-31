@@ -957,9 +957,10 @@ class _TimelinePainter extends CustomPainter {
     return f == null ? '◀ reversed' : '◀ reversing ${(f * 100).floor()} %';
   }
 
-  /// Draws the loudness outline of a clip, scaled by its volume. Each clip
-  /// is scaled so its loudest moment fills the height, and quiet parts are
-  /// lifted, so even a quiet clip shows where the sound is.
+  /// Draws the loudness outline of a clip (tapering through its fades; the
+  /// volume setting doesn't change it, and shows as a label instead). Each
+  /// clip is scaled so its loudest moment fills the height, and quiet parts
+  /// are lifted, so even a quiet clip shows where the sound is.
   void _paintWaveform(
     Canvas canvas,
     Size size,
@@ -989,7 +990,7 @@ class _TimelinePainter extends CustomPainter {
       final idx = p.clip.sourceTimeAt(offsetUs) ~/ 10000;
       var h = 0.5;
       if (idx >= 0 && idx < peaks.length) {
-        final gain = p.clip.gainAt(offsetUs).clamp(0.0, 1.0);
+        final gain = p.clip.fadeAt(offsetUs);
         final level = math.pow(peaks[idx] / loudest, 0.6).toDouble();
         h = math.max(0.5, level * half * gain);
       }

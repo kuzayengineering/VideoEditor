@@ -1192,13 +1192,18 @@ class Clip {
   }
 
   /// Loudness [offsetUs] into the clip, including fades (0.0–2.0).
-  double gainAt(int offsetUs) {
+  double gainAt(int offsetUs) =>
+      (volume * fadeAt(offsetUs)).clamp(0.0, maxVolume);
+
+  /// How far the fades have turned the sound down [offsetUs] into the
+  /// clip (0.0–1.0), leaving the volume out.
+  double fadeAt(int offsetUs) {
     final f = effectiveFades;
-    var g = volume;
+    var g = 1.0;
     if (f.fadeIn > 0 && offsetUs < f.fadeIn) g *= offsetUs / f.fadeIn;
     final fromEnd = durationUs - offsetUs;
     if (f.fadeOut > 0 && fromEnd < f.fadeOut) g *= fromEnd / f.fadeOut;
-    return g.clamp(0.0, maxVolume);
+    return g.clamp(0.0, 1.0);
   }
 
   /// The same clip with [headUs] cut off its start and [tailUs] off its end
