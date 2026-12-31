@@ -519,8 +519,22 @@ class Project {
     );
   }
 
+  // The keys below, worked out once per project (they're asked for many
+  // times a second while playing, and each means encoding a little
+  // project).
+  static final _speedKeys = Expando<List<String?>>();
+  static final _transitionKeys = Expando<List<String?>>();
+
   /// Identifies a [speedPreviewProject] copy ('' for clips without one).
   String speedKey(int index) {
+    final cache = _speedKeys[this] ??= List<String?>.filled(
+      mainTrack.clips.length,
+      null,
+    );
+    return cache[index] ??= _speedKey(index);
+  }
+
+  String _speedKey(int index) {
     final mini = speedPreviewProject(index);
     if (mini == null) return '';
     final j = mini.toJson()
@@ -532,6 +546,14 @@ class Project {
   /// Identifies a transition's look (its clips, settings and the canvas), so
   /// a pre-rendered copy is reused only while nothing about it changed.
   String transitionKey(int index) {
+    final cache = _transitionKeys[this] ??= List<String?>.filled(
+      mainTrack.clips.length,
+      null,
+    );
+    return cache[index] ??= _transitionKey(index);
+  }
+
+  String _transitionKey(int index) {
     final mini = transitionPreviewProject(index);
     if (mini == null) return '';
     final j = mini.toJson()
