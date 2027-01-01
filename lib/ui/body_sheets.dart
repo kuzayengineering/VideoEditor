@@ -5,6 +5,7 @@ import 'fine_slider.dart';
 import 'package:flutter/material.dart';
 
 import '../effects/parts_model.dart';
+import '../engine/media_engine.dart';
 import '../model/project.dart';
 import 'editor_controller.dart';
 import 'tool_panel.dart';
@@ -454,4 +455,378 @@ class RemoveEffectButton extends StatelessWidget {
       onPressed: onPressed,
     ),
   );
+}
+
+/// Face lock: the picture moves so a chosen face stays steady (main-track
+/// video clips).
+Future<void> showFaceLockSheet(
+  BuildContext context,
+  EditorController c,
+  MediaEngine engine,
+) {
+  final id = c.selectedClipId;
+  if (id == null) return Future.value();
+  c.pause();
+  return showToolPanel(
+    context,
+    title: 'Face lock',
+    builder: (context) => _ModelGate(
+      c: c,
+      models: [DownloadableModel.face],
+      intro:
+          'Steady the video on a person\'s face: the picture moves and '
+          'zooms in a little so the face stays put while the camera shakes.',
+      child: (context) => _FaceLockPanel(c: c, engine: engine, id: id),
+    ),
+  );
+}
+
+class _FaceLockPanel extends StatefulWidget {
+  const _FaceLockPanel({
+    required this.c,
+    required this.engine,
+    required this.id,
+  });
+
+  final EditorController c;
+  final MediaEngine engine;
+  final int id;
+
+  @override
+  State<_FaceLockPanel> createState() => _FaceLockPanelState();
+}
+
+class _FaceLockPanelState extends State<_FaceLockPanel> {
+  /// Choosing the face (a new face lock, or "Find again").
+  bool _choosing = false;
+  File? _frame;
+  Offset? _tap;
+  double? _progress;
+  String? _message;
+
+  EditorController get c => widget.c;
+
+  Clip? get _clip => c.project.placementOf(widget.id)?.clip;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_clip?.faceLock == null) _startChoosing();
+  }
+
+  @override
+  void dispose() {
+    if (_progress != null) widget.engine.cancelFaceTrack();
+    super.dispose();
+  }
+
+  Future<void> _startChoosing() async {
+    setState(() {
+      _choosing = true;
+      _tap = null;
+      _message = null;
+    });
+    final clip = _clip;
+    final p = c.project.placementOf(widget.id);
+    if (clip == null || p == null || !clip.isMedia) return;
+    final offset = (c.playheadUs - p.startUs).clamp(0, clip.durationUs);
+    try {
+      final files = await widget.engine.thumbnails(
+        clip.sourcePath!,
+        clip.media!,
+        [clip.sourceTimeAt(offset)],
+        height: 480,
+        exact: true,
+      );
+      if (files.first != null && mounted) {
+        setState(() => _frame = File(files.first!));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _find() async {
+    final clip = _clip;
+    final model = DownloadableModel.face.path;
+    if (clip == null || model == null) return;
+    setState(() {
+      _progress = 0;
+      _message = null;
+    });
+    try {
+      final points = await widget.engine.trackFace(
+        clip,
+        model: model,
+        tapX: _tap?.dx,
+        tapY: _tap?.dy,
+        onProgress: (f) {
+          if (mounted && _progress != null) setState(() => _progress = f);
+        },
+      );
+      if (!mounted) return;
+      if (points.length < 2) {
+        setState(() => _message = 'No face was found in this clip.');
+        return;
+      }
+      // How much of the clip the face was found in.
+      final expected = clip.sourceLengthUs / FaceLock.gridUs + 1;
+      final share = (points.length / expected * 100).clamp(0, 100).round();
+      final old = _clip?.faceLock;
+      c.apply(
+        c.project.updateClip(
+          widget.id,
+          (x) => x.copyWith(
+            faceLock: FaceLock(
+              points: points,
+              strength: old?.strength ?? 0.7,
+              zoom: old?.zoom,
+            ),
+          ),
+        ),
+      );
+      setState(() {
+        _choosing = false;
+        _message = share >= 95
+            ? null
+            : 'The face was found in $share% of the clip; where it was '
+                  'missing, the picture glides between the nearest places '
+                  'it was seen.';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _message = '$e'.contains('cancelled')
+              ? null
+              : 'Finding the face failed: $e',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _progress = null);
+    }
+  }
+
+  void _setLock(FaceLock Function(FaceLock) change, {bool live = false}) {
+    if (live) {
+      c.liveEdit(
+        (now) => now.updateClip(
+          widget.id,
+          (x) => x.faceLock == null
+              ? x
+              : x.copyWith(faceLock: change(x.faceLock!)),
+        ),
+      );
+    } else {
+      c.apply(
+        c.project.updateClip(
+          widget.id,
+          (x) => x.faceLock == null
+              ? x
+              : x.copyWith(faceLock: change(x.faceLock!)),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final clip = _clip;
+        if (clip == null) return const SizedBox.shrink();
+        final lock = clip.faceLock;
+        final busy = _progress != null;
+        final note = _message == null
+            ? null
+            : Text(
+                _message!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color:
+                      _message!.startsWith('Finding') ||
+                          _message!.startsWith('No face')
+                      ? theme.colorScheme.error
+                      : null,
+                ),
+              );
+        if (_choosing || lock == null) {
+          final m = clip.media;
+          // (The file's upright shape, before the clip's own turning.)
+          final aspect = m == null || m.height == 0
+              ? 16 / 9
+              : m.width / m.height;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Tap the face to follow, then Find the face. (Without a '
+                'tap, the biggest face is followed.) The phone looks '
+                'through the whole clip once; it can take about as long as '
+                'the clip.',
+                style: theme.textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: AspectRatio(
+                    aspectRatio: aspect,
+                    child: LayoutBuilder(
+                      builder: (context, box) => GestureDetector(
+                        onTapDown: busy
+                            ? null
+                            : (d) => setState(
+                                () => _tap = Offset(
+                                  (d.localPosition.dx / box.maxWidth).clamp(
+                                    0.0,
+                                    1.0,
+                                  ),
+                                  (d.localPosition.dy / box.maxHeight).clamp(
+                                    0.0,
+                                    1.0,
+                                  ),
+                                ),
+                              ),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (_frame != null)
+                              Image.file(_frame!, fit: BoxFit.fill)
+                            else
+                              const ColoredBox(color: Colors.black26),
+                            if (_tap != null)
+                              Positioned(
+                                left: _tap!.dx * box.maxWidth - 22,
+                                top: _tap!.dy * box.maxHeight - 22,
+                                width: 44,
+                                height: 44,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.yellowAccent,
+                                      width: 3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (busy) ...[
+                LinearProgressIndicator(
+                  value: _progress! > 0 ? _progress : null,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      'Finding the face… ${(_progress! * 100).round()}%',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: widget.engine.cancelFaceTrack,
+                      child: const Text('Cancel'),
+                    ),
+                  ],
+                ),
+              ] else
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      icon: const Icon(Icons.center_focus_strong),
+                      label: const Text('Find the face'),
+                      onPressed: _find,
+                    ),
+                    if (lock != null) ...[
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () => setState(() => _choosing = false),
+                        child: const Text('Back'),
+                      ),
+                    ],
+                  ],
+                ),
+              ?note,
+            ],
+          );
+        }
+        final autoZoom = lock.zoom == null;
+        final zoomNow = faceZoomOf(lock, clip.faceFrame);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            RemoveEffectButton(
+              label: 'Remove face lock',
+              onPressed: () => c.apply(
+                c.project.updateClip(
+                  widget.id,
+                  (x) => x.copyWith(clearFaceLock: true),
+                ),
+              ),
+            ),
+            Text('Lock strength', style: theme.textTheme.titleSmall),
+            FineSlider(
+              value: lock.strength,
+              onChanged: (v) =>
+                  _setLock((l) => l.copyWith(strength: v), live: true),
+              onChangeEnd: (_) => c.endLiveEdit(),
+            ),
+            Text(
+              'At 100 the face stays exactly in place. Lower keeps the '
+              'person\'s own movement and only takes out the shake.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Text('Zoom', style: theme.textTheme.titleSmall),
+                const Spacer(),
+                Text(
+                  '${((zoomNow - 1) * 100).round()}% larger',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('Automatic'),
+                  selected: autoZoom,
+                  onSelected: (on) => _setLock(
+                    (l) => on
+                        ? l.copyWith(autoZoom: true)
+                        : l.copyWith(zoom: zoomNow),
+                  ),
+                ),
+              ],
+            ),
+            FineSlider(
+              value: ((zoomNow - 1) / (FaceLock.maxZoom - 1)).clamp(0.0, 1.0),
+              onChanged: (v) => _setLock(
+                (l) => l.copyWith(zoom: 1 + v * (FaceLock.maxZoom - 1)),
+                live: true,
+              ),
+              onChangeEnd: (_) => c.endLiveEdit(),
+            ),
+            Text(
+              'More zoom gives the picture room to move without showing its '
+              'edges, but crops more away. Automatic picks enough for how '
+              'much the face moves.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.center_focus_strong),
+              label: const Text('Choose the face again'),
+              onPressed: _startChoosing,
+            ),
+            ?note,
+          ],
+        );
+      },
+    );
+  }
 }

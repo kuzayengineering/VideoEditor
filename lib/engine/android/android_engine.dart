@@ -182,6 +182,45 @@ class AndroidMediaEngine implements MediaEngine {
   }
 
   @override
+  bool get supportsFaceLock => true;
+
+  @override
+  Future<List<FacePoint>> trackFace(
+    Clip clip, {
+    required String model,
+    double? tapX,
+    double? tapY,
+    void Function(double fraction)? onProgress,
+  }) async {
+    final timer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
+      final p = await _channel.invokeMethod<double>('trackFaceProgress');
+      if (p != null) onProgress?.call(p);
+    });
+    try {
+      final raw = await _channel.invokeListMethod<double>('trackFace', {
+        'source': clip.sourcePath,
+        'fromUs': clip.sourceInUs,
+        'toUs': clip.sourceOutUs,
+        'model': model,
+        'tapX': ?tapX,
+        'tapY': ?tapY,
+      });
+      final r = raw ?? const [];
+      return [
+        for (var i = 0; i + 3 < r.length; i += 4)
+          FacePoint(r[i].round(), r[i + 1], r[i + 2], r[i + 3]),
+      ];
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? 'Finding the face failed.');
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  @override
+  Future<void> cancelFaceTrack() => _channel.invokeMethod('cancelTrackFace');
+
+  @override
   Future<String?> pickOutputFolder() =>
       ExternalScreen.run(() => _channel.invokeMethod<String>('pickFolder'));
 

@@ -160,6 +160,8 @@ class PreviewSegment {
           'poseModel': DownloadableModel.pose.path,
           'partsModel': DownloadableModel.parts.path,
         },
+        if (c.facePath() case final f?)
+          'faceLock': {'t': f.t, 'x': f.x, 'y': f.y, 'zoom': f.zoom},
         'volume': c.volume,
         'fadeInUs': c.effectiveFades.fadeIn > dipInUs
             ? c.effectiveFades.fadeIn
@@ -197,6 +199,7 @@ class PreviewSegment {
       other.clip?.partColors == clip?.partColors &&
       other.clip?.eyeColor == clip?.eyeColor &&
       other.clip?.outfit == clip?.outfit &&
+      other.clip?.faceLock == clip?.faceLock &&
       other.cutoutFill == cutoutFill &&
       other.clip?.grade == clip?.grade &&
       other.gradeOf?.grade == gradeOf?.grade;
@@ -380,7 +383,8 @@ bool liveBlendable(List<PreviewSegment> layerA, BlendLayers? layers) {
         !c.smoothsSlowMo &&
         !(c.partColors?.isActive ?? false) &&
         !(c.eyeColor?.isActive ?? false) &&
-        !(c.outfit?.isActive ?? false);
+        !(c.outfit?.isActive ?? false) &&
+        c.activeFaceLock == null;
   }
 
   return layers != null && layerA.every(plain) && layers.layerB.every(plain);
@@ -899,6 +903,25 @@ abstract class MediaEngine {
     void Function(double fraction)? onProgress,
   });
 
+  /// Follows one face through [clip] (face lock): the one nearest [tapX],
+  /// [tapY] (fractions of the upright picture) at the start, or the
+  /// biggest. [onProgress] receives 0.0–1.0. Throws if this platform can't
+  /// (see [supportsFaceLock]) or when [cancelFaceTrack] stops it.
+  Future<List<FacePoint>> trackFace(
+    Clip clip, {
+    required String model,
+    double? tapX,
+    double? tapY,
+    void Function(double fraction)? onProgress,
+  }) => Future.error(UnsupportedError('Face lock needs the phone app'));
+
+  /// Stops [trackFace].
+  Future<void> cancelFaceTrack() async {}
+
+  /// Whether faces can be found here (the Windows version can still export
+  /// clips whose face was found on the phone).
+  bool get supportsFaceLock => false;
+
   /// Whether colored or blurred backgrounds can be exported here.
   bool get supportsBackgrounds;
 
@@ -956,6 +979,21 @@ abstract class MediaEngine {
 /// Used where no engine exists (tests, unsupported platforms).
 class NoMediaEngine implements MediaEngine {
   const NoMediaEngine();
+
+  @override
+  Future<List<FacePoint>> trackFace(
+    Clip clip, {
+    required String model,
+    double? tapX,
+    double? tapY,
+    void Function(double fraction)? onProgress,
+  }) => Future.error(UnsupportedError('Face lock needs the phone app'));
+
+  @override
+  Future<void> cancelFaceTrack() async {}
+
+  @override
+  bool get supportsFaceLock => false;
 
   @override
   bool get supportsMedia => false;

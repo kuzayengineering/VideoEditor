@@ -137,6 +137,26 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "reverseProgress" -> result.success(Reverser.progressOf(call.argument<String>("output")))
+            "trackFace" -> {
+                val source = call.argument<String>("source")!!
+                val fromUs = call.argument<Number>("fromUs")!!.toLong()
+                val toUs = call.argument<Number>("toUs")!!.toLong()
+                val model = call.argument<String>("model")!!
+                val tapX = call.argument<Number>("tapX")?.toDouble() ?: -1.0
+                val tapY = call.argument<Number>("tapY")?.toDouble() ?: -1.0
+                background(result, longWork) {
+                    WorkService.keepAlive(applicationContext, "Finding a face", { FaceTracker.progress }) {
+                        PreviewCopies.holdWhile {
+                            FaceTracker.track(applicationContext, source, fromUs, toUs, model, tapX, tapY)
+                        }
+                    }
+                }
+            }
+            "trackFaceProgress" -> result.success(FaceTracker.progress)
+            "cancelTrackFace" -> {
+                FaceTracker.cancel()
+                result.success(null)
+            }
             "reverseNote" -> result.success(Reverser.note)
             "isFragmented" -> {
                 val source = call.argument<String>("source")!!

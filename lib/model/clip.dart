@@ -2,12 +2,14 @@ import 'dart:math' as math;
 
 import 'audio_fx.dart';
 import 'color_grade.dart';
+import 'face_lock.dart';
 import 'markers.dart';
 import 'media_info.dart';
 import 'text_spec.dart';
 
 export 'audio_fx.dart';
 export 'color_grade.dart';
+export 'face_lock.dart';
 export 'markers.dart';
 export 'media_info.dart';
 export 'text_spec.dart';
@@ -917,6 +919,7 @@ class Clip {
     this.partColors,
     this.eyeColor,
     this.outfit,
+    this.faceLock,
     this.reverseProxy,
     this.volume = 1.0,
     this.fadeInUs = 0,
@@ -1125,6 +1128,51 @@ class Clip {
   /// Tight-fitting clothes on bare skin (null: none).
   final Outfit? outfit;
 
+  /// Face lock on a main-video clip (null: none).
+  final FaceLock? faceLock;
+
+  /// The face lock, when it is set up and on.
+  FaceLock? get activeFaceLock =>
+      (faceLock?.isActive ?? false) ? faceLock : null;
+
+  /// How this clip turns, mirrors and crops its picture (for face lock).
+  FaceFrame get faceFrame => FaceFrame(
+    rotation: rotation,
+    flipH: flipH,
+    flipV: flipV,
+    cropWidth: crop.width,
+    cropHeight: crop.height,
+  );
+
+  /// Face lock's moving window over this clip from [fromUs] to [toUs]
+  /// (timeline time into the clip; times given from [fromUs]), one step
+  /// every [stepUs] (more when it would be over [maxSteps]), or null
+  /// without face lock. x and y are the window's middle (fractions of the
+  /// turned and cropped picture); the window is 1/zoom of it each way.
+  ({List<int> t, List<double> x, List<double> y, double zoom})? facePath({
+    int fromUs = 0,
+    int? toUs,
+    int stepUs = 1000000 ~/ 30,
+    int maxSteps = 4000,
+  }) {
+    final lock = activeFaceLock;
+    if (lock == null) return null;
+    final frame = faceFrame;
+    final zoom = faceZoomOf(lock, frame);
+    final end = math.max(fromUs, toUs ?? durationUs);
+    final step = math.max(stepUs, ((end - fromUs) / maxSteps).ceil());
+    final t = <int>[], x = <double>[], y = <double>[];
+    for (var u = fromUs; ; u += step) {
+      final at = math.min(u, end);
+      final w = faceWindowAt(lock, frame, zoom, sourceTimeAt(at));
+      t.add(at - fromUs);
+      x.add(w.x);
+      y.add(w.y);
+      if (at >= end) break;
+    }
+    return (t: t, x: x, y: y, zoom: zoom);
+  }
+
   /// The prepared backwards copy, once made.
   final ReverseProxy? reverseProxy;
 
@@ -1162,6 +1210,7 @@ class Clip {
       (partColors?.isActive ?? false) ||
       (eyeColor?.isActive ?? false) ||
       (outfit?.isActive ?? false) ||
+      activeFaceLock != null ||
       gradeParams != null;
 
   /// True when the reversed copy is ready for the current in/out points.
@@ -1246,6 +1295,8 @@ class Clip {
     bool clearEyeColor = false,
     Outfit? outfit,
     bool clearOutfit = false,
+    FaceLock? faceLock,
+    bool clearFaceLock = false,
     ReverseProxy? reverseProxy,
     bool clearReverseProxy = false,
     double? volume,
@@ -1291,6 +1342,7 @@ class Clip {
       partColors: clearPartColors ? null : (partColors ?? this.partColors),
       eyeColor: clearEyeColor ? null : (eyeColor ?? this.eyeColor),
       outfit: clearOutfit ? null : (outfit ?? this.outfit),
+      faceLock: clearFaceLock ? null : (faceLock ?? this.faceLock),
       reverseProxy: clearReverseProxy
           ? null
           : (reverseProxy ?? this.reverseProxy),
@@ -1331,6 +1383,7 @@ class Clip {
     if (partColors?.isActive ?? false) 'partColors': partColors!.toJson(),
     if (eyeColor?.isActive ?? false) 'eyeColor': eyeColor!.toJson(),
     if (outfit?.isActive ?? false) 'outfit': outfit!.toJson(),
+    if (faceLock != null) 'faceLock': faceLock!.toJson(),
     if (reverseProxy != null) 'reverseProxy': reverseProxy!.toJson(),
     if (volume != 1) 'volume': volume,
     if (fadeInUs > 0) 'fadeInUs': fadeInUs,
@@ -1379,6 +1432,7 @@ class Clip {
       partColors: PartColors.fromJson(json['partColors']),
       eyeColor: EyeColor.fromJson(json['eyeColor']),
       outfit: Outfit.fromJson(json['outfit']),
+      faceLock: FaceLock.fromJson(json['faceLock']),
       reverseProxy: ReverseProxy.fromJson(json['reverseProxy']),
       volume: ((json['volume'] as num?)?.toDouble() ?? 1.0).clamp(
         0.0,

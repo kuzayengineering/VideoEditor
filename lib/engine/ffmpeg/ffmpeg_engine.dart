@@ -16,6 +16,21 @@ import 'mpv_preview.dart';
 /// The Windows video engine: FFmpeg (bundled next to the app) does the
 /// examining, thumbnails and exporting; mpv (via media_kit) does the preview.
 class FfmpegEngine implements MediaEngine {
+  @override
+  Future<List<FacePoint>> trackFace(
+    Clip clip, {
+    required String model,
+    double? tapX,
+    double? tapY,
+    void Function(double fraction)? onProgress,
+  }) => Future.error(UnsupportedError('Face lock needs the phone app'));
+
+  @override
+  Future<void> cancelFaceTrack() async {}
+
+  @override
+  bool get supportsFaceLock => false;
+
   FfmpegEngine({String? ffmpegPath, String? ffprobePath})
     : ffmpeg = ffmpegPath ?? _bundled('ffmpeg'),
       ffprobe = ffprobePath ?? _bundled('ffprobe');

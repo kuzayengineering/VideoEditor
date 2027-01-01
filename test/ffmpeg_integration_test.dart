@@ -7,6 +7,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -1829,6 +1830,111 @@ void main() {
           expect(last.reduce((x, y) => x + y), lessThan(40), reason: '$last');
         },
       );
+
+      test('face lock holds a shaking subject still', () async {
+        // A bright square jumping about, as with a shaky camera.
+        final path = '${dir.path}/shaky.mp4';
+        String bx(String t) => '(290+60*sin(13*$t))';
+        String by(String t) => '(150+40*cos(11*$t))';
+        await _run([
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=black:s=640x360:r=30:d=3',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=white:s=60x60:r=30:d=3',
+          '-filter_complex',
+          "[0][1]overlay=x='${bx('t')}':y='${by('t')}':eval=frame",
+          '-pix_fmt',
+          'yuv420p',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'ultrafast',
+          path,
+        ]);
+        final info = await _probe(path);
+        // Where the "face" is, as the phone's face finder would report it.
+        final points = [
+          for (var i = 0; i <= 45; i++)
+            () {
+              final t = i / 15;
+              return FacePoint(
+                i * usPerSecond ~/ 15,
+                (290 + 60 * math.sin(13 * t) + 30) / 640,
+                (150 + 40 * math.cos(11 * t) + 30) / 360,
+                60 / 640,
+              );
+            }(),
+        ];
+        final project = Project.empty(id: 'f', frameRate: 30).insertMedia([
+          clipFor(
+            path,
+            info,
+          ).copyWith(faceLock: FaceLock(points: points, strength: 1)),
+        ]);
+        final out = '${dir.path}/locked.mp4';
+        final plan = buildExportPlan(
+          project: project,
+          settings: const ExportSettings(resolution: ExportResolution.p720)
+              .copyWith(
+                dynamicRange: DynamicRange.sdr,
+                codec: VideoCodec.h264,
+                frameRate: 30,
+              ),
+          encoder: VideoEncoder.h264Candidates.firstWhere(
+            (e) => e.name == 'libx264',
+          ),
+          outputPath: out,
+        );
+        final r = await Process.run('ffmpeg', plan.args);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        // The square's middle (as a fraction of the picture) at a moment.
+        Future<(double, double)> middleAt(String file, double t) async {
+          final g = await Process.run('ffmpeg', [
+            '-hide_banner',
+            '-v',
+            'error',
+            '-ss',
+            '$t',
+            '-i',
+            file,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=160:90,format=gray',
+            '-f',
+            'rawvideo',
+            '-',
+          ], stdoutEncoding: null);
+          final px = g.stdout as List<int>;
+          var sx = 0.0, sy = 0.0, n = 0;
+          for (var i = 0; i < px.length; i++) {
+            if (px[i] > 128) {
+              sx += i % 160;
+              sy += i ~/ 160;
+              n++;
+            }
+          }
+          return (sx / n / 160, sy / n / 90);
+        }
+
+        final times = [0.2, 0.5, 0.9, 1.3, 1.7, 2.1, 2.5];
+        final before = [for (final t in times) await middleAt(path, t)];
+        final after = [for (final t in times) await middleAt(out, t)];
+        double spread(List<(double, double)> v) {
+          final xs = v.map((e) => e.$1), ys = v.map((e) => e.$2);
+          return math.max(
+            xs.reduce(math.max) - xs.reduce(math.min),
+            ys.reduce(math.max) - ys.reduce(math.min),
+          );
+        }
+
+        expect(spread(before), greaterThan(0.1), reason: '$before');
+        expect(spread(after), lessThan(0.03), reason: '$after');
+      });
 
       test('sound leveling evens out loud and quiet parts', () async {
         // One second very quiet, then one very loud.

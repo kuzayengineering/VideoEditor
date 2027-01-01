@@ -556,7 +556,8 @@ class Project {
         c.rotation % 4 != 0 ||
         c.flipH ||
         c.flipV ||
-        !c.crop.isFull;
+        !c.crop.isFull ||
+        c.activeFaceLock != null;
     if (!c.isMedia || !changed) return null;
     final solo = c.copyWith(
       id: 1,

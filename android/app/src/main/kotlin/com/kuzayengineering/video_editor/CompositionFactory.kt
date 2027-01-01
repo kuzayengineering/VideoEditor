@@ -109,8 +109,9 @@ object CompositionFactory {
         zooms: List<ZoomSpan> = emptyList(),
         limitDb: Double? = null,
     ): Composition {
+        val mainStarts = startsOf(segments)
         val items = segments.mapIndexed { i, s ->
-            item(s, width, height, maxFrameRate, withGain, trace = if (withGain) i else -1)
+            item(s, width, height, maxFrameRate, withGain, trace = if (withGain) i else -1, startUs = mainStarts[i])
         }
         val videoLengthUs = segments.sumOf { it.timelineUs }
         val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
@@ -118,16 +119,18 @@ object CompositionFactory {
         if (mixing) {
             // Second picture layer (silent): the incoming clips' starts.
             val layerB = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
-            for (s in blends!!.layerB) {
-                layerB.addItem(item(s, width, height, maxFrameRate, withGain = false, silent = true))
+            val starts = startsOf(blends!!.layerB)
+            blends.layerB.forEachIndexed { i, s ->
+                layerB.addItem(item(s, width, height, maxFrameRate, withGain = false, silent = true, startUs = starts[i]))
             }
             sequences += layerB.build()
         }
         // Picture-in-picture layers (silent; their sound is an audio track).
         for (layer in pips) {
             val seq = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_VIDEO))
-            for (s in layer.segments) {
-                seq.addItem(item(s, width, height, maxFrameRate, withGain = false, silent = true))
+            val starts = startsOf(layer.segments)
+            layer.segments.forEachIndexed { i, s ->
+                seq.addItem(item(s, width, height, maxFrameRate, withGain = false, silent = true, startUs = starts[i]))
             }
             sequences += seq.build()
         }
@@ -267,6 +270,17 @@ object CompositionFactory {
         }
     }
 
+    /** Where each piece starts in its layer (they play end to end). */
+    private fun startsOf(segments: List<Segment>): LongArray {
+        val out = LongArray(segments.size)
+        var at = 0L
+        segments.forEachIndexed { i, s ->
+            out[i] = at
+            at += s.timelineUs
+        }
+        return out
+    }
+
     private fun item(
         s: Segment,
         width: Int,
@@ -275,6 +289,8 @@ object CompositionFactory {
         withGain: Boolean,
         silent: Boolean = false,
         trace: Int = -1,
+        /** Where this piece starts in its layer (for face lock). */
+        startUs: Long = 0,
     ): EditedMediaItem {
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(s.source))
@@ -309,6 +325,8 @@ object CompositionFactory {
                 (1 - 2 * t).toFloat(),
             )
         }
+        // Face lock: the picture moves so the face stays steady.
+        s.faceLock?.let { video += FaceLockEffect(it, startUs, s.timelineUs) }
         val grade = s.grade
         if (grade != null && grade.size >= 6) {
             video += GradeEffect(

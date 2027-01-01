@@ -445,6 +445,43 @@ List<String> lookFilters(Clip c) {
   return f;
 }
 
+/// Face lock as a moving crop (the clip's picture from [offsetUs] into it
+/// at the filter's t = 0), or null without face lock. The path is thinned
+/// to at most [maxPoints] bends (it stays within a few thousandths of the
+/// picture), keeping the command short.
+String? faceLockFilter(Clip c, {int offsetUs = 0, int maxPoints = 60}) {
+  final p = c.facePath(fromUs: offsetUs, stepUs: usPerSecond ~/ 15);
+  if (p == null) return null;
+  final t = [for (final v in p.t) v / usPerSecond];
+  var tolerance = 0.002;
+  var keep = simplifiedPath(t, p.x, p.y, tolerance);
+  while (keep.length > maxPoints) {
+    tolerance *= 1.5;
+    keep = simplifiedPath(t, p.x, p.y, tolerance);
+  }
+  String line(List<double> v) {
+    // v0 + each stretch's slope over its part of the time.
+    final b = StringBuffer(v[keep.first].toStringAsFixed(5));
+    for (var k = 0; k + 1 < keep.length; k++) {
+      final i = keep[k], j = keep[k + 1];
+      final dt = t[j] - t[i];
+      if (dt <= 0) continue;
+      final slope = (v[j] - v[i]) / dt;
+      if (slope.abs() < 1e-7) continue;
+      b.write(
+        '+${slope.toStringAsFixed(6)}*clip(t-${t[i].toStringAsFixed(4)},0,'
+        '${dt.toStringAsFixed(4)})',
+      );
+    }
+    return b.toString().replaceAll('+-', '-');
+  }
+
+  final z = p.zoom.toStringAsFixed(5);
+  return 'crop=w=trunc(iw/$z/2)*2:h=trunc(ih/$z/2)*2:'
+      "x='clip((${line(p.x)})*iw-ow/2,0,iw-ow)':"
+      "y='clip((${line(p.y)})*ih-oh/2,0,ih-oh)'";
+}
+
 // -----------------------------------------------------------------------------
 // Text overlays
 //
@@ -758,6 +795,7 @@ FfmpegExportPlan buildExportPlan({
         'minterpolate=fps=$fpsText:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1',
       'fps=$fpsText',
       ...lookFilters(c),
+      ?faceLockFilter(c, offsetUs: (dipHead[i] / fps * usPerSecond).round()),
     ].join(',');
     // Every clip ends the same way: exact pixel format and exact frame count
     // (repeat the last frame if the file runs short, then cut).

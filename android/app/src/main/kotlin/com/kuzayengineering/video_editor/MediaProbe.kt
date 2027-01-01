@@ -53,6 +53,8 @@ data class Segment(
     val outfitSheer: Float = 0f,
     val outfitPattern: Int = 0,
     val poseModel: String? = null,
+    /** Face lock's moving window (null: none). */
+    val faceLock: FaceLockPath? = null,
     val volume: Double = 1.0,
     val fadeInUs: Long = 0,
     val fadeOutUs: Long = 0,
@@ -86,6 +88,7 @@ data class Segment(
             (recolor != null && partsModel != null) ||
             ((eyeColor != 0 || eyeBright > 0f) && faceModel != null) ||
             (outfit != null && poseModel != null && partsModel != null) ||
+            faceLock != null ||
             Math.abs(speed - 1.0) > 0.0001 || grade != null ||
             crop[0] > 0.0005 || crop[1] > 0.0005 || crop[2] < 0.9995 || crop[3] < 0.9995
 
@@ -121,6 +124,7 @@ data class Segment(
             outfitSheer = (map["outfitSheer"] as Number?)?.toFloat() ?: 0f,
             outfitPattern = (map["outfitPattern"] as Number?)?.toInt() ?: 0,
             poseModel = map["poseModel"] as String?,
+            faceLock = FaceLockPath.from(map["faceLock"] as Map<*, *>?),
             volume = (map["volume"] as Number?)?.toDouble() ?: 1.0,
             fadeInUs = (map["fadeInUs"] as Number?)?.toLong() ?: 0L,
             fadeOutUs = (map["fadeOutUs"] as Number?)?.toLong() ?: 0L,

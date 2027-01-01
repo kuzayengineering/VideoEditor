@@ -1271,6 +1271,7 @@ class _EditorScreenState extends State<_Editor>
       'Cutout' => x.cutout || (x.pip?.cutout ?? false),
       'Recolor' => x.partColors?.isActive ?? false,
       'Eye color' => x.eyeColor?.isActive ?? false,
+      'Face lock' => x.activeFaceLock != null,
       'Outfit' => x.outfit?.isActive ?? false,
       'Filter' => x.gradeParams != null,
       'Transition' => x.transition != null,
@@ -1608,6 +1609,15 @@ class _EditorScreenState extends State<_Editor>
         stage: 2,
         onTap: sel.clip.isMedia ? () => showOpacitySheet(context, c) : null,
       ),
+      if (sel.clip.kind == ClipKind.video)
+        EditorTool(
+          'Face lock',
+          Icons.center_focus_strong,
+          stage: 7,
+          onTap: sel.clip.isMedia
+              ? () => showFaceLockSheet(context, c, _engine)
+              : null,
+        ),
       EditorTool(
         'Filter',
         Icons.photo_filter_outlined,
