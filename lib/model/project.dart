@@ -276,6 +276,71 @@ class Project {
 
   /// This project with [leveling] given to each clip's sound that has no
   /// leveling of its own (what the preview and the export play).
+  /// How long the tiny fades at hard cuts in the sound last.
+  static const popGuardUs = 2000;
+
+  /// For exports: each clip's sound fades in and out over [popGuardUs]
+  /// (2 ms, too short to hear as a fade) where it starts or stops
+  /// abruptly, so the cut doesn't click or pop. Left out where the next
+  /// clip simply carries on the same recording (a plain split), and where
+  /// a longer fade is already set.
+  Project withPopGuards() {
+    bool continues(Clip a, Clip b) =>
+        a.sourcePath != null &&
+        a.sourcePath == b.sourcePath &&
+        !a.reversed &&
+        !b.reversed &&
+        (a.speed - b.speed).abs() < 1e-6 &&
+        (a.sourceOutUs - b.sourceInUs).abs() <= 1000;
+    Clip guard(Clip c, {required bool start, required bool end}) {
+      if (!c.isMedia || c.durationUs < 4 * popGuardUs) return c;
+      final fi = start && c.fadeInUs < popGuardUs ? popGuardUs : null;
+      final fo = end && c.fadeOutUs < popGuardUs ? popGuardUs : null;
+      if (fi == null && fo == null) return c;
+      return c.copyWith(fadeInUs: fi, fadeOutUs: fo);
+    }
+
+    Track guardTrack(Track t, {required bool inOrder}) {
+      final list = [...t.clips]..sort((a, b) => a.startUs.compareTo(b.startUs));
+      final placed = inOrder ? placementsOn(t) : null;
+      return t.withClips([
+        for (var i = 0; i < t.clips.length; i++)
+          () {
+            final c = inOrder ? t.clips[i] : list[i];
+            final prev = i > 0
+                ? (inOrder ? t.clips[i - 1] : list[i - 1])
+                : null;
+            final next = i + 1 < t.clips.length
+                ? (inOrder ? t.clips[i + 1] : list[i + 1])
+                : null;
+            int startOf(int j) =>
+                inOrder ? placed![j].startUs : list[j].startUs;
+            int endOf(int j) => inOrder ? placed![j].endUs : list[j].endUs;
+            // Joined on the timeline with no transition, same recording.
+            final joinedBefore =
+                prev != null &&
+                prev.transition == null &&
+                (endOf(i - 1) - startOf(i)).abs() <= 1000 &&
+                continues(prev, c);
+            final joinedAfter =
+                next != null &&
+                c.transition == null &&
+                (endOf(i) - startOf(i + 1)).abs() <= 1000 &&
+                continues(c, next);
+            return guard(c, start: !joinedBefore, end: !joinedAfter);
+          }(),
+      ]);
+    }
+
+    return copyWith(
+      mainTrack: guardTrack(mainTrack, inOrder: true),
+      audioTracks: [for (final t in audioTracks) guardTrack(t, inOrder: false)],
+      overlayTracks: [
+        for (final t in overlayTracks) guardTrack(t, inOrder: false),
+      ],
+    );
+  }
+
   Project leveled() {
     if (!levels) return this;
     final done = _leveled[this];

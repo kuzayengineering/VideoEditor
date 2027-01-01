@@ -624,8 +624,9 @@ FfmpegExportPlan buildExportPlan({
   Map<int, TextImages> textImages = const {},
   String? workDir,
 }) {
-  // Every clip's sound with the project's leveling.
-  project = project.leveled();
+  // Every clip's sound with the project's leveling, and tiny fades at
+  // hard cuts (no clicks).
+  project = project.leveled().withPopGuards();
   final clips = [
     for (final c in project.mainTrack.clips)
       if (c.isMedia) c,

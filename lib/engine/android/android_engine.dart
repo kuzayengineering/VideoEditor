@@ -406,8 +406,9 @@ class AndroidMediaEngine implements MediaEngine {
     final problem = await checkExport(request.project, request.settings);
     if (problem != null) throw Exception(problem);
     final s = request.settings;
-    // (Every clip's sound with the project's leveling.)
-    final project = request.project.leveled();
+    // (Every clip's sound with the project's leveling, and tiny fades at
+    // hard cuts so they don't click.)
+    final project = request.project.leveled().withPopGuards();
     final clips = [
       for (final c in project.mainTrack.clips)
         if (c.isMedia) c,
