@@ -172,7 +172,7 @@ object PreviewCopies {
         if (running != null || !enabled || playing || holds.get() > 0) return
         // Optional work: not while the phone is hot or short of memory
         // (tried again when it cools down, or the next time it's asked for).
-        if (Throttle.hot || Throttle.lowMemory(context)) return
+        if (Throttle.hot || Throttle.away || Throttle.lowMemory(context)) return
         val next = waiting.firstOrNull() ?: return
         waiting.remove(next)
         running = next
@@ -270,7 +270,7 @@ object PreviewCopies {
             iFrameSeconds = 0.25f,
             videoEffects = effects,
             onProgress = { progress = it },
-            isCancelled = { !enabled || playing || holds.get() > 0 || Throttle.hot },
+            isCancelled = { !enabled || playing || holds.get() > 0 || Throttle.hot || Throttle.away },
         )
         try {
             attempt(false)

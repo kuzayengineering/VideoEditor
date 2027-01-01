@@ -104,9 +104,14 @@ class _EditorScreenState extends State<_Editor>
   Timer? _saveTimer;
   Project? _lastSaved;
 
+  /// Leaving the app stops playback (decoding video out of sight would
+  /// only cost battery, and Android closes apps that work hard unseen).
+  late final _life = AppLifecycleListener(onHide: () => c.pause());
+
   @override
   void initState() {
     super.initState();
+    _life;
     c.addListener(_syncTicker);
     c.addListener(_onProjectMaybeChanged);
     _lastSaved = widget.project;
@@ -167,6 +172,7 @@ class _EditorScreenState extends State<_Editor>
 
   @override
   void dispose() {
+    _life.dispose();
     _flushSave();
     _ticker.dispose();
     c.dispose();

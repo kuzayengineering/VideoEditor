@@ -28,6 +28,11 @@ object Throttle {
         }, name)
     }
 
+    /** The app is out of sight (another app, the home screen, the screen
+     * off). Optional work (preview copies) waits until it's back: Android
+     * closes apps that use the video encoder while nobody sees them. */
+    @Volatile var away = false
+
     /** The phone is warm enough that it starts slowing itself down. */
     @Volatile var hot = false
         private set

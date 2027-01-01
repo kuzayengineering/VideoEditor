@@ -62,6 +62,23 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler(::onCall)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (Throttle.away) {
+            Throttle.away = false
+            PreviewCopies.resumeLater()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Out of sight: optional video work waits (Android closes apps
+        // that keep the video encoder busy unseen). Exports, reversing and
+        // face finding go on (they run with a notification).
+        Throttle.away = true
+        TransitionRenderer.appHidden()
+    }
+
     override fun onDestroy() {
         // An export keeps running in its own service; only the preview goes.
         preview.release()

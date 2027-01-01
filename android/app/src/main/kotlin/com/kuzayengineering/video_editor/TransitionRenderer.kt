@@ -27,6 +27,14 @@ object TransitionRenderer {
         stop?.invoke()
     }
 
+    /** Sets aside the render in progress (made again from the start once
+     * the app is back in sight; see [Throttle.away]). */
+    private var setAside: (() -> Unit)? = null
+
+    fun appHidden() {
+        setAside?.invoke()
+    }
+
     /** Calls [done] with null when the file at `path` is ready, or the
      * reason it failed. While the phone is hot it waits first: this work is
      * only for a smoother preview, never worth overheating the phone. */
@@ -39,7 +47,7 @@ object TransitionRenderer {
         }
         val start = object : Runnable {
             override fun run() {
-                if (Throttle.hot) {
+                if (Throttle.hot || Throttle.away) {
                     waiting = this
                     main.postDelayed(this, 5_000)
                     return
@@ -63,6 +71,7 @@ object TransitionRenderer {
             if (finished) return
             finished = true
             stop = null
+            setAside = null
             if (error != null) out.delete()
             done(error)
         }
@@ -98,6 +107,17 @@ object TransitionRenderer {
             stop = {
                 transformer.cancel()
                 finish("cancelled")
+            }
+            setAside = {
+                if (!finished) {
+                    finished = true
+                    stop = null
+                    setAside = null
+                    transformer.cancel()
+                    out.delete()
+                    // Waits until the app is back, then starts again.
+                    render(context, args, done)
+                }
             }
             // A stuck render must not hold up the others: stopped after a
             // minute without progress (long clips may take several minutes).
